@@ -158,7 +158,14 @@ fun AccountBottomSheet(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Delete your account?") },
-            text = { Text("This deletes your account and everything synced to it.") },
+            text = {
+                Text(
+                    "Latr and Inbox (inbox.hafa.cc) share one account. Deleting it deletes " +
+                        "everything either app synced to it: your todos and snooze times, and " +
+                        "Inbox's settings, snoozes, scheduled sends and @hafa.cc address. " +
+                        "Your mail stays in Gmail."
+                )
+            },
             confirmButton = {
                 // Three buttons don't fit the dialog's row.
                 Column(horizontalAlignment = Alignment.End) {

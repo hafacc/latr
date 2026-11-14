@@ -6,8 +6,6 @@ import kotlinx.coroutines.flow.Flow
 class RoomTodoStore(private val dao: TodoDao) : TodoStore {
     override fun observeAll(): Flow<List<Todo>> = dao.getAllTodos()
 
-    override suspend fun snapshot(): List<Todo> = dao.getLiveSnapshot()
-
     override suspend fun insert(todo: Todo) = dao.insert(todo)
 
     override suspend fun update(todo: Todo) = dao.update(todo)

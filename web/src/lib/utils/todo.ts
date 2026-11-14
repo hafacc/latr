@@ -53,19 +53,26 @@ export function newTodo(text = ""): Todo {
   };
 }
 
+/** A local time as inbox's rules take it, `YYYY-MM-DDTHH:mm:ss`; older builds saved some without seconds or with fractions. Null when it isn't a time. */
+function storedLocalTime(value: string | null): string | null {
+  if (value === null || readOccurrence(value) !== null) return value;
+  const epoch = isoToEpoch(value);
+  return Number.isNaN(epoch) ? null : epochToIso(epoch);
+}
+
 export function toFirestoreFields(t: Todo): Record<string, unknown> {
   return {
     text: t.text,
     createdAt: t.createdAt,
     modifiedAt: t.modifiedAt,
     state: t.state,
-    snoozeUntil: t.snoozeUntil,
+    snoozeUntil: storedLocalTime(t.snoozeUntil),
     pinned: t.pinned,
     position: t.position,
     deleted: t.deleted,
     repeat: t.repeat,
     repeatSpawned: t.repeatSpawned,
-    occurrence: t.occurrence,
+    occurrence: storedLocalTime(t.occurrence),
   };
 }
 
@@ -78,6 +85,24 @@ function readServerTimestamp(val: unknown): Timestamp | null {
     console.error("serverModifiedAt is not a Timestamp", val);
     return null;
   }
+}
+
+/** A Firestore document as the SDK hands it over. */
+export type TodoDoc = { id: string; data(): Record<string, unknown> };
+
+/** Whether a stored doc is inbox's todo on an email, which latr leaves out (its state lives on the email). */
+export function isEmailTodo(data: Record<string, unknown>): boolean {
+  return data.threadId !== undefined && data.threadId !== null;
+}
+
+/** The todos among `docs`, leaving out todos on an email. */
+export function todosFromDocs(docs: readonly TodoDoc[]): Todo[] {
+  const todos: Todo[] = [];
+  for (const document of docs) {
+    const data = document.data();
+    if (!isEmailTodo(data)) todos.push(fromFirestore(document.id, data));
+  }
+  return todos;
 }
 
 export function fromFirestore(id: string, data: Record<string, unknown>): Todo {

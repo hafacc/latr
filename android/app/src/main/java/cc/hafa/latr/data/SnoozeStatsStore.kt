@@ -1,6 +1,7 @@
 package cc.hafa.latr.data
 
 import android.util.Log
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
@@ -32,7 +33,7 @@ import kotlinx.coroutines.withContext
 /** [deltas] is what a signed-in commit added to the shared counts; null for a signed-out one. */
 data class SnoozeUndo(val result: CommitResult, val deltas: VoteDeltas?, val custom: Boolean)
 
-/** Signed in, the counts are the account's `users/{uid}.snoozeVotes`, changed only by adding amounts; signed out, this device's own in Room. In-memory state is main-thread only. */
+/** Signed in, the counts are the account's `users/{uid}/meta/snoozeStats`, one set shared with inbox's snooze menu and changed only by adding amounts; signed out, this device's own in Room. In-memory state is main-thread only. */
 class SnoozeStatsStore(
     private val dao: SnoozeStatsDao,
     private val userPreferences: UserPreferences,
@@ -51,9 +52,8 @@ class SnoozeStatsStore(
     private var remoteListener: ListenerRegistration? = null
     // Whose counts are attached; [detach] runs ahead of the auth flow, which then sees no change.
     private var attachedUid: String? = null
-    private var folding = false
 
-    // `users/{uid}.snoozePickLog`; null while signed out or before the first snapshot.
+    // `pickLog` in the counts doc; null while signed out or before the first snapshot.
     private val _pickLog = MutableStateFlow<Boolean?>(null)
     val pickLog: StateFlow<Boolean?> = _pickLog
 
@@ -92,13 +92,12 @@ class SnoozeStatsStore(
     }
 
     private suspend fun loadLocal(): SnoozeStatsSnapshot {
-        // Counts restored from a backup, or saved while signed in by a build that kept a block per device, are already in an account's counts.
-        if (userPreferences.snoozeIdentityWasMissing || userPreferences.snoozeStatsOwnerUid != null) {
+        // Counts restored from a backup belong to another device, which may add them to an account.
+        if (userPreferences.snoozeIdentityWasMissing) {
             dao.clearAll()
             userPreferences.lastCustomTarget = null
             userPreferences.lastCustomAt = null
-            userPreferences.snoozeStatsOwnerUid = null
-            userPreferences.snoozeSetsVersion = SnoozeStatsWire.PARTITION_VERSION
+            userPreferences.snoozeSetsVersion = SETS_VERSION
             // Creates the identity whose absence marks a restore.
             userPreferences.deviceId
             return SnoozeStatsSnapshot()
@@ -106,10 +105,10 @@ class SnoozeStatsStore(
         var sets = dao.getAllSets()
             .filter { SnoozeSuggestions.isValidSetId(it.id) }
             .associate { it.id to SetStat(it.c, it.t) }
-        if (userPreferences.snoozeSetsVersion < SnoozeStatsWire.PARTITION_VERSION) {
+        if (userPreferences.snoozeSetsVersion < SETS_VERSION) {
             sets = SnoozeSuggestions.upgradeLegacySets(sets, zoneProvider())
             dao.replaceSets(sets.map { (id, s) -> SnoozeSetEntity(id, s.c, s.t) })
-            userPreferences.snoozeSetsVersion = SnoozeStatsWire.PARTITION_VERSION
+            userPreferences.snoozeSetsVersion = SETS_VERSION
         }
         val tod = dao.getAllTod()
             .filter { SnoozeSuggestions.SLOT_RE.matches(it.slot) }
@@ -132,11 +131,13 @@ class SnoozeStatsStore(
         startListening(uid)
     }
 
+    private fun statsDoc(fs: FirebaseFirestore, uid: String): DocumentReference =
+        fs.collection("users").document(uid).collection("meta").document("snoozeStats")
+
     /** A delivered error ends the listener; re-register with capped backoff, like [FirestoreTodoStore]. */
     private fun startListening(uid: String) {
         val fs = firestore ?: return
-        val doc = fs.collection("users").document(uid)
-        remoteListener = doc.addSnapshotListener { snap, err ->
+        remoteListener = statsDoc(fs, uid).addSnapshotListener { snap, err ->
             if (err != null) {
                 Log.w(TAG, "snoozeStats listener error", err)
                 remoteListener = null
@@ -144,45 +145,8 @@ class SnoozeStatsStore(
                 return@addSnapshotListener
             }
             retryAttempt = 0
-            _pickLog.value = snap?.get("snoozePickLog") == true
-            val votes = snap?.get("snoozeVotes") as? Map<*, *>
-            _shared.value = SnoozeStatsWire.sharedFromWire(votes)
-            val blocks = snap?.get("snoozeStats") as? Map<*, *>
-            if (SnoozeStatsWire.foldBlocks(blocks, votes?.get("folded") as? Map<*, *>, zoneProvider()).ids.isNotEmpty()) {
-                foldDeviceBlocks(uid)
-            }
-        }
-    }
-
-    /** Adds the blocks older builds saved per device to the shared counts, once each. A transaction, so two devices can't both add one; a block an old build saves again afterwards is ignored. */
-    private fun foldDeviceBlocks(uid: String) {
-        val fs = firestore ?: return
-        if (folding) return
-        folding = true
-        val doc = fs.collection("users").document(uid)
-        val zone = zoneProvider()
-        fs.runTransaction { tx ->
-            val snap = tx.get(doc)
-            val votes = snap.get("snoozeVotes") as? Map<*, *>
-            val fold = SnoozeStatsWire.foldBlocks(snap.get("snoozeStats") as? Map<*, *>, votes?.get("folded") as? Map<*, *>, zone)
-            if (fold.ids.isNotEmpty()) {
-                val current = SnoozeStatsWire.sharedFromWire(votes).lastCustom
-                val newer = fold.lastCustom?.takeIf { current == null || it.at > current.at }
-                val payload = mutableMapOf<String, Any?>(
-                    "sets" to increments(fold.deltas.sets),
-                    "tod" to increments(fold.deltas.tod),
-                    "folded" to fold.ids.associateWith { true },
-                )
-                if (newer != null) payload["lastCustom"] = lastCustomWire(newer)
-                if (snap.get("snoozePickLog") == true) {
-                    payload["picks"] = fold.picks.mapValues { FieldValue.increment(it.value) }
-                }
-                tx.set(doc, mapOf("snoozeVotes" to payload, "snoozeStats" to FieldValue.delete()), SetOptions.merge())
-            }
-            null
-        }.addOnCompleteListener { task ->
-            folding = false
-            task.exception?.let { Log.w(TAG, "snoozeStats fold failed", it) }
+            _pickLog.value = snap?.get("pickLog") == true
+            _shared.value = SnoozeStatsWire.sharedFromWire(snap?.data)
         }
     }
 
@@ -206,8 +170,6 @@ class SnoozeStatsStore(
         retryJob?.cancel()
         retryJob = null
         attachedUid = null
-        // A fold cut off by terminate never completes.
-        folding = false
         _signedIn.value = false
         _shared.value = SnoozeStatsSnapshot()
         _pickLog.value = null
@@ -317,16 +279,11 @@ class SnoozeStatsStore(
         val uid = currentUidOrNull() ?: return@withContext
         val fs = firestore ?: return@withContext
         _pickLog.value = enabled
-        val payload = mutableMapOf<String, Any>("snoozePickLog" to enabled)
-        if (!enabled) payload["snoozeVotes"] = mapOf("picks" to FieldValue.delete())
-        fs.collection("users").document(uid)
+        val payload = mutableMapOf<String, Any>("pickLog" to enabled)
+        if (!enabled) payload["picks"] = FieldValue.delete()
+        statsDoc(fs, uid)
             .set(payload, SetOptions.merge())
             .addOnFailureListener { Log.w(TAG, "snoozePickLog write failed", it) }
-    }
-
-    suspend fun deleteRemote(uid: String) {
-        val fs = firestore ?: return
-        fs.collection("users").document(uid).delete().await()
     }
 
     private suspend fun persist(result: CommitResult) {
@@ -362,13 +319,16 @@ class SnoozeStatsStore(
         if (deltas.sets.isNotEmpty()) votes["sets"] = increments(deltas.sets)
         if (deltas.tod.isNotEmpty()) votes["tod"] = increments(deltas.tod)
         if (votes.isEmpty()) return
-        fs.collection("users").document(uid)
-            .set(mapOf("snoozeVotes" to votes), SetOptions.merge())
-            .addOnFailureListener { Log.w(TAG, "snoozeVotes write failed", it) }
+        statsDoc(fs, uid)
+            .set(votes, SetOptions.merge())
+            .addOnFailureListener { Log.w(TAG, "snooze counts write failed", it) }
     }
 
     companion object {
         private const val TAG = "SnoozeStatsStore"
+
+        /** The version of Room's sets; older ones were saved before clock keys counted from their first hit, and are upgraded on load. */
+        const val SETS_VERSION = 2
         private val BASE_RETRY_DELAY = 1.seconds
         private val MAX_RETRY_DELAY = 30.seconds
         private const val RETRY_SHIFT_CAP = 5

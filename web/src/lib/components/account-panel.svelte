@@ -8,7 +8,12 @@ import Shield from "@lucide/svelte/icons/shield";
 import Trash2 from "@lucide/svelte/icons/trash-2";
 import { getAppState } from "../utils/app-state.svelte";
 import { getAuthState } from "../utils/auth.svelte";
-import { FEEDBACK_URL, PRIVACY } from "../utils/info-pages";
+import { preloadGoogleSignIn } from "../utils/google-identity";
+import {
+  DELETE_ACCOUNT_WARNING,
+  FEEDBACK_URL,
+  PRIVACY,
+} from "../utils/info-pages";
 import { getPwaState } from "../utils/pwa.svelte";
 import Avatar from "./avatar.svelte";
 import ConfirmDialog from "./confirm-dialog.svelte";
@@ -36,6 +41,10 @@ let showInstallSteps = $state(false);
 let admin = $state(false);
 let statsOpen = $state(false);
 let privacyOpen = $state(false);
+
+$effect(() => {
+  if (!auth.user) preloadGoogleSignIn();
+});
 
 $effect(() => {
   const { user } = auth;
@@ -213,7 +222,7 @@ $effect(() => {
     <ConfirmDialog
       id="delete-account-title"
       title="Delete your account?"
-      body="This deletes your account and everything synced to it."
+      body={DELETE_ACCOUNT_WARNING}
       onCancel={cancel}
     >
       <button type="button" onclick={cancel} class={dialogButton}>

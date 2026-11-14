@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  foldBlocks,
   fromWire,
   globalPickCounts,
   sharedFromWire,
@@ -86,17 +85,5 @@ describe("shared counts", () => {
     });
     expect(Object.keys(shared.sets)).toEqual(["D0@0900"]);
     expect(Object.keys(shared.tod)).toEqual(["0900"]);
-  });
-
-  test("folding sums the blocks not yet folded", () => {
-    const wire = toWire({ ...block, picks: { "1": 2 } });
-    const one = foldBlocks({ a: wire }, {});
-    const fold = foldBlocks({ a: wire, b: wire, c: wire }, { c: true });
-    expect(fold.ids).toEqual(["a", "b"]);
-    expect(fold.picks).toEqual({ "1": 4 });
-    expect(fold.lastCustom).toEqual(block.lastCustom);
-    for (const [id, amount] of Object.entries(one.deltas.sets)) {
-      expect(fold.deltas.sets[id]).toBeCloseTo(2 * amount, 9);
-    }
   });
 });

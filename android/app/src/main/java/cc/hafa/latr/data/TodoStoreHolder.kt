@@ -5,6 +5,7 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import cc.hafa.latr.ui.auth.AuthManager
+import cc.hafa.latr.util.SnoozeStatsSnapshot
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -39,6 +40,10 @@ class TodoStoreHolder(
     @Volatile
     private var attachedUid: String? = null
 
+    // A failed delete's copy of the account, for its retry; never shown or written to an account.
+    @Volatile
+    private var accountCopy: AccountCopy? = null
+
     init {
         if (!userPreferences.localTodosMoved) {
             val signedIn = authManager?.currentUser?.value != null
@@ -52,6 +57,7 @@ class TodoStoreHolder(
             scope.launch {
                 authManager.currentUser.collect { user ->
                     val newUid = user?.uid
+                    if (accountCopy?.uid != newUid) accountCopy = null
                     if (newUid != attachedUid) {
                         if (newUid != null) swapToFirestore(newUid)
                         else swapToRoom()
@@ -95,6 +101,7 @@ class TodoStoreHolder(
             SignOutResult.PENDING
         } else {
             withContext(NonCancellable) {
+                accountCopy = null
                 am.signOut()
                 leaveFirestore(beforeTerminate)
             }
@@ -131,41 +138,44 @@ class TodoStoreHolder(
         }
     }
 
-    /** Keep or drop the account's todos on this device, wipe remote, then delete the auth user (triggers sign-out). [extraRemoteWipe] runs while still authorized; [beforeTerminate] as in [signOut]. */
+    /**
+     * Keep or drop the account's todos and snooze [counts] on this device, then delete the whole shared
+     * account (inbox's mail data too) and sign out. [keepCounts] saves the counts here once the account
+     * is left. [beforeTerminate] as in [signOut].
+     */
     suspend fun deleteAccount(
         keep: Boolean,
-        extraRemoteWipe: suspend () -> Unit = {},
+        counts: SnoozeStatsSnapshot,
+        keepCounts: suspend (SnoozeStatsSnapshot) -> Unit,
         beforeTerminate: suspend () -> Unit = {},
     ): Result<Unit> {
         val am = authManager ?: return Result.success(Unit)
-        // Reauth before wiping: a delete() that fails post-wipe could snapshot the empty remote over Room.
-        val reauth = am.reauthenticateWithGoogle()
-        if (reauth.isFailure) return reauth
-        if (keep) snapshotFirestoreIntoRoom() else dao.deleteAll()
-        // Wrap so a throw becomes a failed Result instead of crashing the launch.
-        val wipe = runCatching { currentFirestoreStore?.deleteAll() }
-        if (wipe.isFailure) {
-            Log.e(TAG, "delete-account remote wipe failed", wipe.exceptionOrNull())
-            return wipe.map { }
+        // Read before the delete but written only after it, so a failed delete leaves nothing of the account on the device.
+        val kept = if (keep) readAccount(am.uid, counts).getOrElse { return Result.failure(it) } else null
+        accountCopy = kept
+        val deleted = am.deleteAccount()
+        if (deleted.isSuccess) {
+            withContext(NonCancellable) {
+                accountCopy = null
+                if (kept != null) dao.replaceAll(kept.todos) else dao.deleteAll()
+                leaveFirestore(beforeTerminate)
+                if (kept != null) keepCounts(kept.counts)
+            }
         }
-        val extraWipe = runCatching { extraRemoteWipe() }
-        if (extraWipe.isFailure) {
-            Log.e(TAG, "delete-account remote wipe failed", extraWipe.exceptionOrNull())
-            return extraWipe
-        }
-        val deleted = am.deleteCurrentUser()
-        if (deleted.isSuccess) withContext(NonCancellable) { leaveFirestore(beforeTerminate) }
         return deleted
     }
 
-    /** Copy Firestore state into Room; must run while still signed in. */
-    private suspend fun snapshotFirestoreIntoRoom() {
-        val leaving = currentFirestoreStore ?: return
-        try {
-            val remote = leaving.snapshot()
-            dao.replaceAll(remote)
+    /** Copy account [uid]'s todos and [counts]; must run while still signed in. When they can't be read, a failed delete's copy stands. */
+    private suspend fun readAccount(uid: String?, counts: SnoozeStatsSnapshot): Result<AccountCopy> {
+        val leaving = currentFirestoreStore
+        if (uid == null || leaving == null) return Result.failure(IllegalStateException("no account todos to keep"))
+        val earlier = accountCopy
+        return try {
+            Result.success(accountCopy(earlier, uid, leaving.snapshotWithTombstones(), counts))
         } catch (e: Exception) {
-            Log.e(TAG, "snapshot-to-room failed", e)
+            currentCoroutineContext().ensureActive()
+            Log.e(TAG, "reading the account's todos failed", e)
+            if (earlier?.uid == uid) Result.success(earlier) else Result.failure(e)
         }
     }
 
@@ -178,7 +188,7 @@ class TodoStoreHolder(
         val remoteSnap = collection.get().await()
         val remoteById = HashMap<String, Todo>(remoteSnap.size())
         for (doc in remoteSnap.documents) {
-            remoteById[doc.id] = Todo.fromMap(doc.id, doc.data ?: emptyMap())
+            Todo.fromStored(doc.id, doc.data ?: emptyMap())?.let { remoteById[doc.id] = it }
         }
         val (toPush, toDropLocalIds) = planMerge(local, remoteById)
         if (toPush.isNotEmpty()) {

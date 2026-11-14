@@ -39,6 +39,14 @@ export function emptyPartition(deviceId: string): DevicePartition {
   return { deviceId, sets: {}, tod: {}, lastCustom: null, picks: {} };
 }
 
+/** Whether `partition` holds no counts. */
+export function isEmptyPartition(partition: DevicePartition): boolean {
+  return (
+    Object.keys(partition.sets).length === 0 &&
+    Object.keys(partition.tod).length === 0
+  );
+}
+
 function addDays(d: Date, days: number): Date {
   const out = new Date(d);
   out.setDate(out.getDate() + days);

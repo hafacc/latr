@@ -7,6 +7,22 @@ export type MergePlan = {
   toDropLocalIds: string[];
 };
 
+/**
+ * The todos to keep on the device when the account goes: the live ones in `account`, read
+ * unfiltered, and those of `earlier`, an earlier try's, that aren't in it at all, since that try
+ * may have deleted them without its answer arriving.
+ */
+export function todosToKeep(
+  earlier: readonly Todo[],
+  account: readonly Todo[],
+): Todo[] {
+  const read = new Set(account.map((todo) => todo.id));
+  return [
+    ...account.filter((todo) => !todo.deleted),
+    ...earlier.filter((todo) => !read.has(todo.id)),
+  ];
+}
+
 /** Plan the sign-in merge: push local rows newer than remote; remote tombstones kill local. `remote` must be unfiltered. */
 export function planMerge(
   local: readonly Todo[],

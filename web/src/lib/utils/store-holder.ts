@@ -1,24 +1,32 @@
-import { FirebaseError } from "firebase/app";
 import {
   GoogleAuthProvider,
+  type OAuthCredential,
   onAuthStateChanged,
-  reauthenticateWithPopup,
-  signInWithPopup,
+  signInWithCredential,
   type User,
 } from "firebase/auth";
 import {
   collection,
-  deleteDoc,
   doc,
   getDocs,
   serverTimestamp,
   waitForPendingWrites,
   writeBatch,
 } from "firebase/firestore";
-import { auth, clearDbCache, db, firebaseConfigured } from "./firebase";
-import { planMerge } from "./merge";
+import { httpsCallable } from "firebase/functions";
+import {
+  auth,
+  clearDbCache,
+  db,
+  firebaseConfigured,
+  functions,
+  usesEmulators,
+} from "./firebase";
+import { requestGoogleAccessToken, SignInCanceled } from "./google-identity";
+import { planMerge, todosToKeep } from "./merge";
 import { SnoozeStatsStore } from "./snooze-stats-store";
-import { fromFirestore, type Todo, toFirestoreFields } from "./todo";
+import { type DevicePartition, isEmptyPartition } from "./snooze-suggest";
+import { type Todo, todosFromDocs, toFirestoreFields } from "./todo";
 import {
   FirestoreTodoStore,
   LocalTodoStore,
@@ -28,6 +36,16 @@ import {
 // Set once this build has dropped the copy older builds left on the device while signed in.
 const MOVED_KEY = "latr:local-moved:v1";
 const SIGN_OUT_WAIT_MS = 3_000;
+// Longer than the 300 s inbox gives `deleteAccount` on the server.
+const DELETE_TIMEOUT_MS = 330_000;
+// The Auth emulator takes no real Google token, only an unsigned id token naming the account.
+const EMULATOR_CREDENTIAL = GoogleAuthProvider.credential(
+  JSON.stringify({
+    sub: "emulator",
+    email: "emulator@example.com",
+    email_verified: true,
+  }),
+);
 
 /** Owns the live [TodoStore]; swaps it at the auth boundary. Todos move into the account on [signIn] and leave the device on [signOut]; [deleteAccount] can move them back. */
 export class TodoStoreHolder {
@@ -39,6 +57,12 @@ export class TodoStoreHolder {
   private storeUnsub: (() => void) | null = null;
   private unsubAuth: (() => void) | null = null;
   private user: User | null = null;
+  // What a failed delete meant to keep, only in memory: the server may have deleted the account all the same.
+  private kept: {
+    uid: string;
+    todos: Todo[];
+    counts: DevicePartition;
+  } | null = null;
 
   constructor() {
     this.setup();
@@ -80,26 +104,22 @@ export class TodoStoreHolder {
     this.snoozeStats.hydrate();
   }
 
-  /** Sign in via Google, then push offline local edits into Firestore. */
+  /** Sign in with Google through Firebase Auth, then push offline local edits into Firestore. */
   async signIn(): Promise<void> {
     if (!firebaseConfigured()) {
       throw new Error("firebase not configured");
     }
-    let uid: string;
+    let credential: OAuthCredential;
     try {
-      const result = await signInWithPopup(auth(), new GoogleAuthProvider());
-      uid = result.user.uid;
+      credential = usesEmulators()
+        ? EMULATOR_CREDENTIAL
+        : GoogleAuthProvider.credential(null, await requestGoogleAccessToken());
     } catch (e) {
       // A dismissed popup is benign; real failures propagate.
-      if (
-        e instanceof FirebaseError &&
-        (e.code === "auth/popup-closed-by-user" ||
-          e.code === "auth/cancelled-popup-request")
-      ) {
-        return;
-      }
+      if (e instanceof SignInCanceled) return;
       throw e;
     }
+    const { uid } = (await signInWithCredential(auth(), credential)).user;
     try {
       await this.mergeLocalIntoFirestore(uid);
     } finally {
@@ -127,24 +147,35 @@ export class TodoStoreHolder {
     }
   }
 
-  /** Wipe remote, then delete the auth user. [keep] first moves the todos and snooze counts back onto this device. */
+  /** Delete the whole account, inbox's mail data included, through inbox's `deleteAccount`, then sign out. [keep] first moves the todos and snooze counts back onto this device. */
   async deleteAccount(keep: boolean): Promise<void> {
-    const user = this.user;
-    if (!user) return;
-    // Reauth before wiping, so a rejected delete() can't leave a live account with no data.
-    await reauthenticateWithPopup(user, new GoogleAuthProvider());
-    // Todos are matched by id, so an early copy is harmless if the delete fails; counts add up, so they are only kept once it succeeds.
-    const counts = keep ? this.snoozeStats.getShared() : null;
+    if (!this.user) return;
+    const { uid } = this.user;
+    // Read before the delete but written only after it, so a failed delete leaves nothing of the account on the device.
     if (keep) {
-      const remote = await this.firestoreStore?.snapshot();
-      if (remote) this.localStore.replaceAll(remote);
+      if (!this.firestoreStore) throw new Error("no account todos to keep");
+      const earlier = this.kept?.uid === uid ? this.kept : null;
+      const counts = this.snoozeStats.getShared();
+      this.kept = {
+        uid,
+        todos: todosToKeep(
+          earlier?.todos ?? [],
+          await this.firestoreStore.readAccount(),
+        ),
+        counts: earlier && isEmptyPartition(counts) ? earlier.counts : counts,
+      };
+    }
+    await httpsCallable(functions(), "deleteAccount", {
+      timeout: DELETE_TIMEOUT_MS,
+    })();
+    if (keep && this.kept) {
+      this.localStore.replaceAll(this.kept.todos);
+      this.snoozeStats.keepLocally(this.kept.counts);
     } else {
       this.localStore.clear();
     }
-    if (this.firestoreStore) await this.firestoreStore.deleteAll();
-    await deleteDoc(doc(db(), "users", user.uid));
-    await user.delete();
-    if (counts) this.snoozeStats.keepLocally(counts);
+    this.kept = null;
+    await auth().signOut();
     await this.leaveAccount();
   }
 
@@ -189,6 +220,7 @@ export class TodoStoreHolder {
   }
 
   private swapToFirestore(uid: string): void {
+    if (this.kept?.uid !== uid) this.kept = null;
     this.firestoreStore?.dispose();
     this.firestoreStore = new FirestoreTodoStore(uid);
     this.snoozeStats.attachRemote(uid);
@@ -223,6 +255,7 @@ export class TodoStoreHolder {
   // Listeners must be gone before the Firestore instance they hang off is ended.
   private async leaveAccount(): Promise<void> {
     this.user = null;
+    this.kept = null;
     // Another tab may have changed the saved todos since this one read them.
     this.localStore.flush();
     this.localStore.hydrate();
@@ -250,13 +283,9 @@ export class TodoStoreHolder {
     const local = this.localStore.getWithTombstones();
     // Unfiltered, unlike the live listener: the plan needs to see the tombstones.
     const remoteSnap = await getDocs(col);
-    const remoteById = new Map<string, Todo>();
-    for (const d of remoteSnap.docs) {
-      remoteById.set(
-        d.id,
-        fromFirestore(d.id, d.data() as Record<string, unknown>),
-      );
-    }
+    const remoteById = new Map<string, Todo>(
+      todosFromDocs(remoteSnap.docs).map((todo) => [todo.id, todo]),
+    );
     const { toPush } = planMerge(local, remoteById);
     if (toPush.length > 0) {
       const batch = writeBatch(db());

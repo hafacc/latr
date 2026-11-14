@@ -7,7 +7,7 @@
     },
     {
       "heading": "Signed in with Google",
-      "body": "Your todos and a count of the snooze times you pick are stored in Google Firebase under your Google account, so they sync between your devices. Google gives Latr your name, email and profile photo, shown in the account menu. Other users can't read your data. Signing out removes it from the device you sign out on."
+      "body": "Your todos and a count of the snooze times you pick are stored in Google Firebase under your Google account, so they sync between your devices. The account and its storage are shared with Inbox (inbox.hafa.cc), an email app by the same developer: Inbox can show your todos, and both apps learn from one count of snooze times. Signing in to Latr gives neither app access to your mail. Google gives Latr your name, email and profile photo, shown in the account menu and kept with the account. Other users can't read your data. Signing out removes it from the device you sign out on."
     },
     {
       "heading": "Improve snooze suggestions",
@@ -19,7 +19,7 @@
     },
     {
       "heading": "Delete your account",
-      "body": "Use the [delete account page](delete-account/), or open Latr on the web or on Android, open the account menu, and choose Delete account. Your todos, snooze counts and account are removed right away."
+      "body": "Use the [delete account page](delete-account/), or open Latr on the web or on Android, open the account menu, and choose Delete account. Your todos, snooze counts and account are removed right away. The account is shared with Inbox, so this also deletes everything Inbox keeps for it; your mail stays in Gmail."
     }
   ],
   "closing": "Deleting a single todo erases its text."

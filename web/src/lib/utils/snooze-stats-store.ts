@@ -1,14 +1,13 @@
 import {
+  type DocumentReference,
   deleteField,
   doc,
   increment,
   onSnapshot,
-  runTransaction,
   setDoc,
 } from "firebase/firestore";
 import { db } from "./firebase";
 import {
-  foldBlocks,
   fromWire,
   negated,
   sharedFromWire,
@@ -40,11 +39,19 @@ export type SnoozeUndo = {
   custom: boolean;
 };
 
-type UserDoc = {
-  snoozeVotes?: { folded?: unknown; lastCustom?: unknown };
-  snoozeStats?: unknown;
-  snoozePickLog?: unknown;
+// The counts' fields, as inbox's apps write them, plus latr's pick log and its switch.
+type StatsDoc = {
+  sets?: unknown;
+  tod?: unknown;
+  lastCustom?: unknown;
+  picks?: unknown;
+  pickLog?: unknown;
 };
+
+/** `users/{uid}/meta/snoozeStats`: the account's counts, one set shared with inbox's snooze menu. */
+function statsRef(uid: string): DocumentReference {
+  return doc(db(), "users", uid, "meta", "snoozeStats");
+}
 
 function increments(deltas: Record<string, number>): Record<string, unknown> {
   return Object.fromEntries(
@@ -52,11 +59,11 @@ function increments(deltas: Record<string, number>): Record<string, unknown> {
   );
 }
 
-/** Signed in, the counts are the account's `snoozeVotes`, changed only by adding amounts; signed out, a copy in localStorage shared by every tab. */
+/** Signed in, the counts are the account's `meta/snoozeStats`, changed only by adding amounts; signed out, a copy in localStorage shared by every tab. */
 export class SnoozeStatsStore {
   private local: DevicePartition = emptyPartition("local");
   private shared: DevicePartition = emptyPartition("shared");
-  // Stable between changes: useSyncExternalStore loops forever on a fresh array.
+  // Rebuilt only on a change, so a read between changes returns the same array.
   private partitionsCache: DevicePartition[] = [this.local];
   private listeners = new Set<() => void>();
   private unsubDoc: (() => void) | null = null;
@@ -64,9 +71,8 @@ export class SnoozeStatsStore {
   private retryAttempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private onStorage: ((e: StorageEvent) => void) | null = null;
-  // `users/{uid}.snoozePickLog`; null while signed out or before the first snapshot.
+  // `pickLog` in the counts doc; null while signed out or before the first snapshot.
   private pickLog: boolean | null = null;
-  private folding = false;
 
   private rebuildPartitionsCache(): void {
     this.partitionsCache = [this.uid ? this.shared : this.local];
@@ -75,7 +81,7 @@ export class SnoozeStatsStore {
   hydrate(): void {
     try {
       localStorage.removeItem(LEGACY_STORAGE_KEY);
-      // Counts saved while signed in are that account's device block, which is folded into its shared counts.
+      // Counts older builds saved while signed in belong to that account, not to this device.
       if (localStorage.getItem(LEGACY_OWNER_UID_KEY) !== null) {
         localStorage.removeItem(STORAGE_KEY);
         localStorage.removeItem(LEGACY_OWNER_UID_KEY);
@@ -118,10 +124,10 @@ export class SnoozeStatsStore {
   setPickLog(enabled: boolean): void {
     if (!this.uid) return;
     this.pickLog = enabled;
-    const fields: Record<string, unknown> = { snoozePickLog: enabled };
-    if (!enabled) fields.snoozeVotes = { picks: deleteField() };
-    void setDoc(doc(db(), "users", this.uid), fields, { merge: true }).catch(
-      (e) => console.error("snooze pick log toggle failed", e),
+    const fields: Record<string, unknown> = { pickLog: enabled };
+    if (!enabled) fields.picks = deleteField();
+    void setDoc(statsRef(this.uid), fields, { merge: true }).catch((e) =>
+      console.error("snooze pick log toggle failed", e),
     );
     this.emit();
   }
@@ -215,15 +221,13 @@ export class SnoozeStatsStore {
 
   private startListening(uid: string): void {
     this.unsubDoc = onSnapshot(
-      doc(db(), "users", uid),
+      statsRef(uid),
       (snap) => {
         // A server-confirmed emission means the listener is healthy again.
         if (!snap.metadata.fromCache) this.retryAttempt = 0;
-        const data = snap.data() as UserDoc | undefined;
-        this.pickLog = data?.snoozePickLog === true;
-        this.setShared(sharedFromWire(data?.snoozeVotes));
-        if (foldBlocks(data?.snoozeStats, data?.snoozeVotes?.folded).ids.length)
-          this.foldDeviceBlocks(uid);
+        const data = snap.data() as StatsDoc | undefined;
+        this.pickLog = data?.pickLog === true;
+        this.setShared(sharedFromWire(data));
       },
       (err) => {
         // A delivered error terminates the listener for good.
@@ -232,41 +236,6 @@ export class SnoozeStatsStore {
         this.scheduleReattach(uid);
       },
     );
-  }
-
-  /** Adds the blocks older builds saved per device to the shared counts, once each. A transaction, so two devices can't both add one; a block an old build saves again afterwards is ignored. */
-  private foldDeviceBlocks(uid: string): void {
-    if (this.folding) return;
-    this.folding = true;
-    const ref = doc(db(), "users", uid);
-    void runTransaction(db(), async (tx) => {
-      const data = (await tx.get(ref)).data() as UserDoc | undefined;
-      const fold = foldBlocks(data?.snoozeStats, data?.snoozeVotes?.folded);
-      if (fold.ids.length === 0) return;
-      const current = sharedFromWire(data?.snoozeVotes).lastCustom;
-      const newer =
-        fold.lastCustom && (!current || fold.lastCustom.at > current.at);
-      tx.set(
-        ref,
-        {
-          snoozeVotes: {
-            sets: increments(fold.deltas.sets),
-            tod: increments(fold.deltas.tod),
-            folded: Object.fromEntries(fold.ids.map((id) => [id, true])),
-            ...(newer ? { lastCustom: fold.lastCustom } : {}),
-            ...(data?.snoozePickLog === true
-              ? { picks: increments(fold.picks) }
-              : {}),
-          },
-          snoozeStats: deleteField(),
-        },
-        { merge: true },
-      );
-    })
-      .catch((e) => console.error("snooze-stats fold failed", e))
-      .finally(() => {
-        this.folding = false;
-      });
   }
 
   private scheduleReattach(uid: string): void {
@@ -357,11 +326,7 @@ export class SnoozeStatsStore {
     if (Object.keys(deltas.sets).length) votes.sets = increments(deltas.sets);
     if (Object.keys(deltas.tod).length) votes.tod = increments(deltas.tod);
     if (Object.keys(votes).length === 0) return;
-    await setDoc(
-      doc(db(), "users", uid),
-      { snoozeVotes: votes },
-      { merge: true },
-    );
+    await setDoc(statsRef(uid), votes, { merge: true });
   }
 
   /** Separate from the votes write so a rules rejection can't cost the user's counts. */

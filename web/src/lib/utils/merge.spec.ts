@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { planMerge } from "./merge";
+import { planMerge, todosToKeep } from "./merge";
 import type { Todo } from "./todo";
 
 function todo(overrides: Partial<Todo> = {}): Todo {
@@ -95,4 +95,20 @@ describe("planMerge", () => {
     expect(plan.toPush).toEqual([]);
     expect(plan.toDropLocalIds).toEqual([]);
   });
+});
+
+test("todosToKeep takes the account's live todos, and an earlier try's only where the account has no trace", () => {
+  const earlier = [
+    todo({ id: "gone", text: "gone" }),
+    todo({ id: "deleted" }),
+    todo({ id: "edited", text: "old" }),
+  ];
+  const account = [
+    todo({ id: "deleted", deleted: true }),
+    todo({ id: "edited", text: "new" }),
+  ];
+  expect(todosToKeep(earlier, account).map((kept) => kept.text)).toEqual([
+    "new",
+    "gone",
+  ]);
 });

@@ -54,8 +54,8 @@ class TodoFilterTest {
 
     @Test
     fun `snoozed-ness is the snooze time, not the state`() {
-        val ahead = todo(snoozeUntil = iso(now + 1))
-        val lapsed = todo(snoozeUntil = iso(now - 1))
+        val ahead = todo(snoozeUntil = iso(now + 1_000))
+        val lapsed = todo(snoozeUntil = iso(now - 1_000))
         assertTrue(ahead.isSnoozed(now))
         assertFalse(lapsed.isSnoozed(now))
         assertFalse(todo().isSnoozed(now))

@@ -6,12 +6,14 @@ import {
   epochToIso,
   fromFirestore,
   heldInPlace,
+  isEmailTodo,
   isoToEpoch,
   matchesFilter,
   rankBySearch,
   readState,
   sortForFilter,
   type Todo,
+  todosFromDocs,
   toFirestoreFields,
   withDone,
   withPinToggled,
@@ -642,4 +644,44 @@ describe("withRepeat", () => {
       repeat: { ...MONDAYS, anchor: "2026-10-26" },
     });
   });
+});
+
+describe("todos on an email", () => {
+  const latrDoc = {
+    id: "latr-1",
+    data: () => ({ text: "milk", state: "ACTIVE", deleted: false }),
+  };
+  const emailDoc = {
+    id: "thread1",
+    data: () => ({ threadId: "thread1", text: "reply", deleted: false }),
+  };
+
+  test("a doc with a threadId is an email's todo", () => {
+    expect(isEmailTodo(emailDoc.data())).toBe(true);
+    expect(isEmailTodo(latrDoc.data())).toBe(false);
+    expect(isEmailTodo({ threadId: null })).toBe(false);
+  });
+
+  test("reading docs leaves out todos on an email", () => {
+    expect(todosFromDocs([latrDoc, emailDoc]).map((t) => t.id)).toEqual([
+      "latr-1",
+    ]);
+  });
+});
+
+test("local times are written with seconds, whatever an older build saved", () => {
+  const written = (value: string | null) => {
+    const fields = toFirestoreFields({
+      ...todo({ snoozeUntil: value }),
+      occurrence: value,
+    });
+    expect(fields.occurrence).toBe(fields.snoozeUntil);
+    return fields.snoozeUntil;
+  };
+  expect(written("2026-11-19T09:00")).toBe("2026-11-19T09:00:00");
+  expect(written("2026-11-19T09:00:05.123")).toBe("2026-11-19T09:00:05");
+  // A time the clocks skip stays as saved.
+  expect(written("2026-03-08T02:30:00")).toBe("2026-03-08T02:30:00");
+  expect(written("soon")).toBeNull();
+  expect(written(null)).toBeNull();
 });
