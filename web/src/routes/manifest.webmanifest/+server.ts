@@ -1,12 +1,13 @@
 import { asset, resolve } from "$app/paths";
+import { SITE_NAME, SITE_TAGLINE } from "../../lib/utils/site";
 
 export const prerender = true;
 
 export function GET(): Response {
   return Response.json({
-    name: "Latr",
-    short_name: "Latr",
-    description: "Do it latr.",
+    name: SITE_NAME,
+    short_name: SITE_NAME,
+    description: SITE_TAGLINE,
     id: resolve("/"),
     start_url: resolve("/"),
     scope: resolve("/"),

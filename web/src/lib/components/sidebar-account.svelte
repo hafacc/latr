@@ -18,7 +18,7 @@ $effect(() => {
     if (e.key === "Escape") open = false;
   }
   // A collapsed sidebar shrinks back when the pointer leaves it; close with it,
-  // unless the pointer left for a window the menu opened (Privacy, Stats).
+  // unless the pointer left for a window the menu opened (Privacy, Support, Stats).
   const sidebar = root.closest("aside");
   function onLeave() {
     if (root.querySelector("dialog[open]")) return;

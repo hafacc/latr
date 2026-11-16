@@ -1,11 +1,17 @@
 <script lang="ts">
 import InfoText from "../../lib/components/info-text.svelte";
+import PageHead from "../../lib/components/page-head.svelte";
 import { PRIVACY } from "../../lib/utils/info-pages";
 </script>
 
-<svelte:head>
-  <title>{PRIVACY.title} · Latr</title>
-</svelte:head>
+<PageHead
+  meta={{
+    path: "/privacy/",
+    title: `${PRIVACY.title} · Latr`,
+    description:
+      "What Latr stores when you're signed out and when you sign in with Google, and how to delete it.",
+  }}
+/>
 
 <main
   class="mx-auto max-w-[620px] px-5 py-12 text-[15px] leading-relaxed text-text-secondary"

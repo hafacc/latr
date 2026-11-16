@@ -69,7 +69,7 @@ fun InfoBottomSheet(asset: String, path: String, onDismiss: () -> Unit) {
                     text = buildAnnotatedString {
                         InfoPages.textParts(section.body).forEach { part ->
                             if (part.href != null) {
-                                withLink(LinkAnnotation.Url(InfoPages.SITE_URL + part.href, linkStyles)) {
+                                withLink(LinkAnnotation.Url(InfoPages.linkUrl(part.href), linkStyles)) {
                                     append(part.text)
                                 }
                             } else {

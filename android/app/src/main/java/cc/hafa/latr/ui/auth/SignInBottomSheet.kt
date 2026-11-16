@@ -38,6 +38,7 @@ fun SignInBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val uriHandler = LocalUriHandler.current
     var showPrivacy by remember { mutableStateOf(false) }
+    var showSupport by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -80,14 +81,24 @@ fun SignInBottomSheet(
             TextButton(onClick = { showPrivacy = true }) {
                 Text("Privacy")
             }
+            TextButton(onClick = { showSupport = true }) {
+                Text("Support")
+            }
             TextButton(onClick = { uriHandler.openUri(InfoPages.FEEDBACK_URL) }) {
                 Text("Feedback")
+            }
+            TextButton(onClick = { uriHandler.openUri(InfoPages.SOURCE_URL) }) {
+                Text("Source code")
             }
         }
     }
 
     if (showPrivacy) {
         InfoBottomSheet(InfoPages.PRIVACY_ASSET, InfoPages.PRIVACY_PATH, onDismiss = { showPrivacy = false })
+    }
+
+    if (showSupport) {
+        InfoBottomSheet(InfoPages.SUPPORT_ASSET, InfoPages.SUPPORT_PATH, onDismiss = { showSupport = false })
     }
 }
 

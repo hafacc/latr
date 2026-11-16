@@ -1,13 +1,17 @@
 import privacy from "../../../../content/privacy.json";
+import support from "../../../../content/support.json";
 
 /** Web address of the project's issue tracker, where feedback goes. */
 export const FEEDBACK_URL = "https://github.com/hafacc/latr/issues";
+
+/** Web address of the project's source code. */
+export const SOURCE_URL = "https://github.com/hafacc/latr";
 
 /** What deleting the account deletes, said before it does; Android's account sheet says the same. */
 export const DELETE_ACCOUNT_WARNING =
   "Latr and Inbox (inbox.hafa.cc) share one account. Deleting it deletes everything either app synced to it: your todos and snooze times, and Inbox's settings, snoozes, scheduled sends and @hafa.cc address. Your mail stays in Gmail.";
 
-/** A run of page text, linked to a site path when `href` is set. */
+/** A run of page text, linked when `href` is set: a site path, or a full address such as `mailto:` or `https:`. */
 export interface TextPart {
   text: string;
   href?: string;
@@ -29,6 +33,9 @@ export interface InfoPage {
 /** The privacy page. */
 export const PRIVACY: InfoPage = privacy;
 
+/** The support page. */
+export const SUPPORT: InfoPage = support;
+
 const LINK = /\[([^\]]+)\]\(([^)]+)\)/g;
 
 /** Split `[text](path)` links out of a page's text. */
@@ -42,4 +49,12 @@ export function textParts(text: string): TextPart[] {
   }
   if (end < text.length) parts.push({ text: text.slice(end) });
   return parts;
+}
+
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/** Resolve a link's `href` against the site root, leaving full addresses as they are. */
+export function linkHref(href: string, root: string): string {
+  if (SCHEME.test(href)) return href;
+  else return `${root}${href}`;
 }

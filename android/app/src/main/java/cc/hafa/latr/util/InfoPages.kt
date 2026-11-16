@@ -8,7 +8,7 @@ data class InfoSection(val heading: String, val body: String)
 /** An info page's text, read from `content/` (shared with web). */
 data class InfoPage(val title: String, val sections: List<InfoSection>, val closing: String)
 
-/** A run of page text, linked to a site path when [href] is set. */
+/** A run of page text, linked when [href] is set: a site path, or a full address such as `mailto:` or `https:`. */
 data class TextPart(val text: String, val href: String? = null)
 
 /** Info pages bundled from the repo's `content/`, and where their web copies live. */
@@ -19,13 +19,31 @@ object InfoPages {
     /** Web address of the project's issue tracker, where feedback goes. */
     const val FEEDBACK_URL = "https://github.com/hafacc/latr/issues"
 
+    /** Web address of the project's source code. */
+    const val SOURCE_URL = "https://github.com/hafacc/latr"
+
     /** Asset holding the privacy page. */
     const val PRIVACY_ASSET = "privacy.json"
 
     /** Site path of the privacy page. */
     const val PRIVACY_PATH = "privacy/"
 
+    /** Asset holding the support page. */
+    const val SUPPORT_ASSET = "support.json"
+
+    /** Site path of the support page. */
+    const val SUPPORT_PATH = "support/"
+
     private val link = Regex("""\[([^\]]+)]\(([^)]+)\)""")
+    private val scheme = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*:""")
+
+    /** Resolve a link's [href] against [SITE_URL], leaving full addresses as they are. */
+    fun linkUrl(href: String): String =
+        if (scheme.containsMatchIn(href)) {
+            href
+        } else {
+            SITE_URL + href
+        }
 
     /** Read a page from its JSON. */
     fun parse(json: String): InfoPage {
