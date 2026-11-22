@@ -74,6 +74,7 @@ fun styledTodoText(
 }
 
 /** The editor's twin of [styledTodoText]; markers stay in the text, so offsets map one to one. */
+@Suppress("DEPRECATION") // The value-based text field styles its text with it.
 class InlineStyleTransformation(
     private val baseColor: Color,
     private val tagColor: Color,

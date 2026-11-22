@@ -104,7 +104,7 @@ $effect(() => {
       />
     {/each}
     {#if app.snoozeLastRow}
-      {@const last = app.snoozeLastRow}
+      {const last = $derived(app.snoozeLastRow)}
       <MenuRowButton
         icon={History}
         tint="neutral"

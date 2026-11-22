@@ -177,7 +177,7 @@ function save(minutes: number | null) {
         class="min-w-0 grid grid-cols-7 gap-1.5 max-md:gap-2"
       >
         {#each WEEKDAYS as name, index (name)}
-          {@const day = index + 1}
+          {const day = $derived(index + 1)}
           <button
             type="button"
             aria-pressed={weekday === day}

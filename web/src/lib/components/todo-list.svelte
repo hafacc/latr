@@ -296,7 +296,7 @@ const emptyHint = $derived.by(() => {
           >
         </h2>
         {#if section.doneAll}
-          {@const ids = section.doneAll}
+          {const ids = $derived(section.doneAll)}
           <button
             type="button"
             onclick={() => app.completeAll(ids)}

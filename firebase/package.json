@@ -8,6 +8,6 @@
     "set-admin": "bun scripts/set-admin.ts"
   },
   "devDependencies": {
-    "firebase-admin": "^14.5.1"
+    "firebase-admin": "^14.7.0"
   }
 }

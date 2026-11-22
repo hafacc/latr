@@ -230,10 +230,10 @@ $effect(() => {
     </button>
   {/if}
   {#if confirming}
-    {@const cancel = () => {
+    {const cancel = () => {
       confirming = false;
     }}
-    {@const confirm = async (keep: boolean) => {
+    {const confirm = async (keep: boolean) => {
       confirming = false;
       await auth.deleteAccount(keep);
       onDone();
@@ -260,7 +260,7 @@ $effect(() => {
     </ConfirmDialog>
   {/if}
   {#if unsynced}
-    {@const cancel = () => {
+    {const cancel = () => {
       unsynced = false;
     }}
     <ConfirmDialog

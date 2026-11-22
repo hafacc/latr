@@ -94,7 +94,7 @@ object Tags {
         val seen = LinkedHashMap<String, String>()
         for (span in parse(maskWebLinks(text))) {
             val name = text.substring(span.start + 1, span.end)
-            seen.getOrPut(name.lowercase()) { name }
+            val _ = seen.getOrPut(name.lowercase()) { name }
         }
         return seen.values
     }
@@ -144,7 +144,7 @@ object Tags {
         val spellings = LinkedHashMap<String, String>()
         for (span in parse(maskWebLinks(text))) {
             val name = text.substring(span.start + 1, span.end)
-            spellings.getOrPut(key(name)) { name }
+            val _ = spellings.getOrPut(key(name)) { name }
         }
         return spellings
     }

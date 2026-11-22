@@ -12,7 +12,7 @@ let { page }: { page: InfoPage } = $props();
     <p class="mt-1.5 mb-0">
       {#each textParts(section.body) as part, index (index)}
         {#if part.href}
-          {@const external = /^https?:/.test(part.href)}
+          {const external = $derived(/^https?:/.test(part.href))}
           <a
             href={linkHref(part.href, resolve("/"))}
             target={external ? "_blank" : undefined}

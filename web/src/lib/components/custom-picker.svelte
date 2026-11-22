@@ -168,7 +168,7 @@ function pick(epoch: number | null) {
     {#each weeks as week (week[0].ymd)}
       <div class="flex gap-1">
         {#each week as cell (cell.ymd)}
-          {@const isSelected = cell.ymd === selected}
+          {const isSelected = $derived(cell.ymd === selected)}
           <button
             type="button"
             disabled={cell.past}
@@ -205,7 +205,7 @@ function pick(epoch: number | null) {
       class="flex gap-2 border-0 p-0 m-0 min-w-0"
     >
       {#each app.snoozeQuickTimes as quick (quick.clockMinutes)}
-        {@const epoch = quickTimeEpoch(selected, quick.clockMinutes)}
+        {const epoch = $derived(quickTimeEpoch(selected, quick.clockMinutes))}
         <button
           type="button"
           disabled={epoch === null || epoch <= app.now}

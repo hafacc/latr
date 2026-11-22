@@ -12,7 +12,7 @@ function keepFocus(event: Event) {
 </script>
 
 {#if app.tagOffer}
-  {@const offer = app.tagOffer}
+  {const offer = $derived(app.tagOffer)}
   <div
     role="toolbar"
     aria-label="Tags"
