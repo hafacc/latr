@@ -1,6 +1,6 @@
 {
   "_doc": {
-    "typing": "The tag the caret ends: [start of its '#', name typed so far], or null. caret is a UTF-16 offset.",
+    "typing": "The tag the caret ends: [start of its '#', name typed so far up to the caret, whatever follows it], or null. caret is a UTF-16 offset.",
     "suggest": "Known tags from texts (each text counts a tag once, first spelling kept), leaving out every tag own already has, filtered by prefix ignoring case, the exact name left out, most used first then by lowercased name, at most limit.",
     "complete": "The text after picking name, and the caret: the typed tag becomes '#name' plus one space (an existing space after the caret is reused)."
   },
@@ -10,7 +10,9 @@
     { "name": "at the start", "in": "#ho", "caret": 3, "out": [0, "ho"] },
     { "name": "after an opener", "in": "(#ho", "caret": 4, "out": [1, "ho"] },
     { "name": "followed by a space", "in": "#ho milk", "caret": 3, "out": [0, "ho"] },
-    { "name": "caret inside the name", "in": "#home", "caret": 3, "out": null },
+    { "name": "caret inside a name", "in": "#home", "caret": 3, "out": [0, "ho"] },
+    { "name": "typed before the text", "in": "#buy milk", "caret": 1, "out": [0, ""] },
+    { "name": "caret at the start", "in": "#home", "caret": 0, "out": null },
     { "name": "caret before the hash", "in": "a #b", "caret": 2, "out": null },
     { "name": "letter before the hash", "in": "C#", "caret": 2, "out": null },
     { "name": "double hash", "in": "##", "caret": 2, "out": null },
@@ -70,6 +72,13 @@
       "out": ["weekend"]
     },
     {
+      "name": "a tag inside a web address doesn't count",
+      "texts": ["see https://x.com/a(#food", "#foods"],
+      "own": "",
+      "prefix": "foo",
+      "out": ["foods"]
+    },
+    {
       "name": "exact name left out",
       "texts": ["#work", "#workout"],
       "own": "",
@@ -88,6 +97,7 @@
   "complete": [
     { "name": "at the end", "in": "buy #wo", "caret": 7, "pick": "work", "out": "buy #work ", "outCaret": 10 },
     { "name": "before a space", "in": "#ho milk", "caret": 3, "pick": "home", "out": "#home milk", "outCaret": 6 },
-    { "name": "before punctuation", "in": "#ho.", "caret": 3, "pick": "home", "out": "#home .", "outCaret": 6 }
+    { "name": "before punctuation", "in": "#ho.", "caret": 3, "pick": "home", "out": "#home .", "outCaret": 6 },
+    { "name": "before a word", "in": "#buy milk", "caret": 1, "pick": "home", "out": "#home buy milk", "outCaret": 6 }
   ]
 }

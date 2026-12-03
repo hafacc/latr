@@ -80,7 +80,7 @@ function submit() {
     onEnter={submit}
     tagSuggestions={(prefix) => suggestTags(app.tagCounts, "", prefix)}
     onTagOffer={app.offerTags}
-    enterKeyHint={draft.trim().length === 0 ? "done" : "next"}
+    enterKeyHint="next"
     placeholder="Add a todo…"
     ariaLabel="Add a todo"
     class="flex-1 min-w-0 py-1 text-[15px] leading-[22px] max-md:text-[16px] max-md:leading-6 text-text"

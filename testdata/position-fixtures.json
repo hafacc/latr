@@ -3,7 +3,7 @@
     "keys": "Text over 0-9a-z compared by code unit; every key starts with a 13-digit time in milliseconds.",
     "between": "Text strictly between lo and hi that is never the start of hi; null when lo is not below hi or hi is lo followed only by zeros.",
     "positionBetween": "When the keys' times are 2 ms or more apart: the time halfway between them (rounded down), then idKey(id). Otherwise between, padded with zeros to 13 characters, then idKey(id).",
-    "android": "Android only reads positions, so it runs timeKey, idKey and readPosition.",
+    "android": "Android runs every section: it writes positions only to start a todo just above the one Enter was pressed in.",
     "positionAbove": "positionBetween(lo, timeKey(keyTime(lo) + 1), id): just above lo, in the same millisecond.",
     "positionBelow": "positionBetween(timeKey(keyTime(hi)), hi, id): just below hi, in the same millisecond."
   },

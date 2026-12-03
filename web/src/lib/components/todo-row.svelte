@@ -286,6 +286,8 @@ function endDrag(e: PointerOnRow, cancelled: boolean) {
 // The native mousedown focus would land on the static text, which the editor replaces mid-event.
 function onTextMouseDown(e: MouseEvent) {
   if (e.button !== 0 || suppressClick) return;
+  // A link opens itself, not the editor.
+  if (e.target instanceof Element && e.target.closest("a")) return;
   e.preventDefault();
   const start = { x: e.clientX, y: e.clientY };
   pendingCaret = start;
@@ -311,8 +313,7 @@ function onTextMouseDown(e: MouseEvent) {
 function onEditorBlur() {
   const typed = draft;
   isFocused = false;
-  if (typed.trim().length === 0) app.remove(todo.id);
-  else app.dropEmpty();
+  if (typed.trim().length === 0) app.closeBlank(todo.id);
   app.setFocus(null);
 }
 
@@ -489,6 +490,7 @@ function closeSnooze() {
             }}
             onBlur={onEditorBlur}
             onEnter={(view) => view.contentDOM.blur()}
+            enterKeyHint="done"
             tagSuggestions={(prefix) =>
               suggestTags(app.tagCounts, todo.text, prefix)}
             onTagOffer={app.offerTags}
@@ -516,7 +518,7 @@ function closeSnooze() {
             {#if text === ""}
               {"​"}
             {:else}
-              <StyledText {text} />
+              <StyledText {text} links />
             {/if}
           </div>
         {/if}

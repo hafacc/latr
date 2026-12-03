@@ -10,7 +10,7 @@ object Tags {
 
     // Explicit set, identical to web's `\s`.
     private fun isSpace(codePoint: Int): Boolean = when (codePoint) {
-        in 0x09..0x0D, 0x20, 0x85, 0xA0, 0x1680, in 0x2000..0x200A,
+        in 0x09..0x0D, 0x20, 0xA0, 0x1680, in 0x2000..0x200A,
         0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF -> true
         else -> false
     }
@@ -62,7 +62,7 @@ object Tags {
     /** A known tag: its first spelling seen (without `#`) and how many texts use it. */
     data class Known(val name: String, val count: Int)
 
-    /** The tag the caret sits at the end of, or null; the name may still be empty. */
+    /** The tag being typed at the caret: from its `#` to the caret, whatever follows; the name may still be empty. */
     fun typing(text: String, caret: Int): Typed? {
         if (caret <= 0) return null
         val start = text.lastIndexOf('#', caret - 1)
@@ -74,7 +74,6 @@ object Tags {
             if (!isNameChar(codePoint)) return null
             index += Character.charCount(codePoint)
         }
-        if (caret < text.length && isNameChar(Character.codePointAt(text, caret))) return null
         return Typed(start, prefix)
     }
 
@@ -93,7 +92,7 @@ object Tags {
 
     private fun names(text: String): Collection<String> {
         val seen = LinkedHashMap<String, String>()
-        for (span in parse(text)) {
+        for (span in parse(maskWebLinks(text))) {
             val name = text.substring(span.start + 1, span.end)
             seen.getOrPut(name.lowercase()) { name }
         }

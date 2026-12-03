@@ -36,7 +36,7 @@ $effect(() => {
   };
 });
 
-// Keeps focus in the editor being typed in.
+// Keeps focus in the editor being typed in; a filter change then ends the edit itself, after dropping older undos.
 function keepFocus(e: Event) {
   e.preventDefault();
 }
@@ -61,6 +61,8 @@ function keepFocus(e: Event) {
         {@const active = f === filter}
         <button
           type="button"
+          onpointerdown={keepFocus}
+          onmousedown={keepFocus}
           onclick={() => onFilter(f)}
           aria-pressed={active}
           aria-label={label}

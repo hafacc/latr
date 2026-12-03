@@ -1,3 +1,5 @@
+import { maskWebLinks } from "./web-links";
+
 /** A `#tag`, as UTF-16 offsets covering the `#` and the name. */
 export type TagSpan = { start: number; end: number };
 
@@ -43,17 +45,14 @@ export function parseTags(text: string): TagSpan[] {
 /** A `#tag` being typed: `start` is its `#`, the caret ends the name typed so far. */
 export type TypedTag = { start: number; prefix: string };
 
-/** The tag the caret sits at the end of, or null; the name may still be empty. */
+/** The tag being typed at the caret: from its `#` to the caret, whatever follows; the name may still be empty. */
 export function typingTag(text: string, caret: number): TypedTag | null {
+  if (caret <= 0) return null;
   const start = text.lastIndexOf("#", caret - 1);
   if (start < 0 || !startsTag(text[start - 1])) return null;
   const prefix = text.slice(start + 1, caret);
   for (const char of prefix) {
     if (!NAME_CHAR.test(char)) return null;
-  }
-  const next = text.codePointAt(caret);
-  if (next !== undefined && NAME_CHAR.test(String.fromCodePoint(next))) {
-    return null;
   }
   return { start, prefix };
 }
@@ -77,7 +76,7 @@ export function countTags(texts: Iterable<string>): TagCounts {
 
 function tagNames(text: string): Set<string> {
   const seen = new Map<string, string>();
-  for (const tag of parseTags(text)) {
+  for (const tag of parseTags(maskWebLinks(text))) {
     const name = text.slice(tag.start + 1, tag.end);
     const key = name.toLowerCase();
     if (!seen.has(key)) seen.set(key, name);
