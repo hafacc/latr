@@ -1,6 +1,5 @@
 package cc.hafa.latr.util
 
-import cc.hafa.latr.testing.FixtureCounts
 import cc.hafa.latr.testing.Fixtures
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -78,9 +77,21 @@ class SnoozeFixturesTest {
     }
 
     @Test
+    fun label() {
+        for (case in Fixtures.cases("label")) {
+            val name = case["name"]
+            val now = instant(case["now"])
+            val key = case["key"] as String
+            val resolved = SnoozeSuggestions.resolveFuture(key, now, zone)
+            assertEquals("$name: resolved", epoch(case["resolvedLocal"]), resolved)
+            assertEquals("$name: text", case["text"], SnoozeSuggestions.labelFor(key, resolved!!, now, zone))
+        }
+    }
+
+    @Test
     fun quickTimes() {
         for (case in Fixtures.cases("quickTimes")) {
-            val partitions = (case["partitions"] as List<*>).map { FixtureCounts.read(mapOf("tod" to it)) }
+            val partitions = (case["partitions"] as List<*>).map { Fixtures.partition(mapOf("tod" to it)) }
             val actual = SnoozeSuggestions.quickTimes(partitions, instant(case["now"])).map { it.clockMinutes }
             val expected = (case["expect"] as List<*>).map { (it as Number).toInt() }
             assertEquals("${case["name"]}", expected, actual)
@@ -90,7 +101,7 @@ class SnoozeFixturesTest {
     @Test
     fun rank() {
         for (case in Fixtures.cases("rank")) {
-            val partitions = (case["partitions"] as List<*>).map { FixtureCounts.read(it as Map<*, *>, zone) }
+            val partitions = (case["partitions"] as List<*>).map { Fixtures.partition(it) }
             val actual = SnoozeSuggestions.rank(partitions, instant(case["now"]), zone).map { it.key }
             assertEquals("${case["name"]}", case["expectKeys"], actual)
             val deep = SnoozeSuggestions.rankDeep(partitions, instant(case["now"]), zone)
@@ -102,7 +113,7 @@ class SnoozeFixturesTest {
     fun rankDeep() {
         for (case in Fixtures.cases("rankDeep")) {
             val name = case["name"]
-            val partitions = (case["partitions"] as List<*>).map { FixtureCounts.read(it as Map<*, *>, zone) }
+            val partitions = (case["partitions"] as List<*>).map { Fixtures.partition(it) }
             val deep = SnoozeSuggestions.rankDeep(partitions, instant(case["now"]), zone)
             assertEquals("$name", case["expectKeys"], deep.map { it.key })
             assertEquals("$name: shown", case["expectShownKeys"], SnoozeSuggestions.shownRows(deep).map { it.key })
@@ -114,7 +125,7 @@ class SnoozeFixturesTest {
     @Test
     fun pickLog() {
         for (case in Fixtures.cases("pickLog")) {
-            val partitions = (case["partitions"] as List<*>).map { FixtureCounts.read(it as Map<*, *>, zone) }
+            val partitions = (case["partitions"] as List<*>).map { Fixtures.partition(it) }
             val deep = SnoozeSuggestions.rankDeep(partitions, instant(case["now"]), zone)
             val actual = SnoozeSuggestions.pickLogKey(deep, epoch(case["target"]))
             assertEquals("${case["name"]}", case["expect"], actual)
@@ -137,7 +148,7 @@ class SnoozeFixturesTest {
     fun commit() {
         for (case in Fixtures.cases("commit")) {
             val name = "${case["name"]}"
-            val before = FixtureCounts.read(case["partition"] as Map<*, *>, zone)
+            val before = Fixtures.partition(case["partition"])
             val result = SnoozeSuggestions.commit(
                 before,
                 epoch(case["at"]),
@@ -150,18 +161,6 @@ class SnoozeFixturesTest {
             assertCounters("$name: sets", expect["sets"], result.next.sets)
             assertCounters("$name: tod", expect["tod"], result.next.tod)
             assertEquals("$name: undo", before, SnoozeSuggestions.revert(result.next, result))
-        }
-    }
-
-    @Test
-    fun wire() {
-        for (case in Fixtures.cases("wire")) {
-            val name = case["name"]
-            val normalized = Fixtures.numbersAsDouble(case["normalized"])
-            val parsed = FixtureCounts.read(case["raw"] as Map<*, *>, zone)
-            assertEquals("$name: fromWire", normalized, Fixtures.numbersAsDouble(FixtureCounts.write(parsed)))
-            val reparsed = FixtureCounts.read(FixtureCounts.write(parsed), zone)
-            assertEquals("$name: round trip", parsed, reparsed)
         }
     }
 }

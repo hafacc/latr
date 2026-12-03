@@ -10,6 +10,7 @@ import { db } from "./firebase";
 import {
   fromWire,
   negated,
+  SHARED_SETS_FIELD,
   sharedFromWire,
   toWire,
   type VoteDeltas,
@@ -41,7 +42,7 @@ export type SnoozeUndo = {
 
 // The counts' fields, as inbox's apps write them, plus latr's pick log and its switch.
 type StatsDoc = {
-  sets?: unknown;
+  [SHARED_SETS_FIELD]?: unknown;
   tod?: unknown;
   lastCustom?: unknown;
   picks?: unknown;
@@ -323,7 +324,9 @@ export class SnoozeStatsStore {
     extra: Record<string, unknown>,
   ): Promise<void> {
     const votes: Record<string, unknown> = { ...extra };
-    if (Object.keys(deltas.sets).length) votes.sets = increments(deltas.sets);
+    if (Object.keys(deltas.sets).length) {
+      votes[SHARED_SETS_FIELD] = increments(deltas.sets);
+    }
     if (Object.keys(deltas.tod).length) votes.tod = increments(deltas.tod);
     if (Object.keys(votes).length === 0) return;
     await setDoc(statsRef(uid), votes, { merge: true });

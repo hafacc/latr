@@ -17,6 +17,9 @@ object SnoozeStatsWire {
     // A user's shared counts are saved scaled up by how late each vote was cast, doubling every half-life from this instant (2026-01-01 UTC), so a vote is a plain addition and no time is saved. Doubles overflow about 59 years on.
     const val VOTE_EPOCH = 1_767_225_600_000L
 
+    // The field of the shared counts doc holding set counts, as inbox's apps read and write it.
+    const val SHARED_SETS_FIELD = "setCounts"
+
     private const val MS_PER_DAY = 24.0 * 60 * 60 * 1000
 
     private fun scaled(stat: SetStat?, halfLifeDays: Long): Double =
@@ -32,7 +35,7 @@ object SnoozeStatsWire {
     fun sharedFromWire(raw: Map<*, *>?): SnoozeStatsSnapshot {
         if (raw == null) return SnoozeStatsSnapshot()
         return SnoozeStatsSnapshot(
-            sets = sharedCounters(raw["sets"]) { SnoozeSuggestions.isValidSetId(it) },
+            sets = sharedCounters(raw[SHARED_SETS_FIELD]) { SnoozeSuggestions.isValidSetId(it) },
             tod = sharedCounters(raw["tod"]) { SnoozeSuggestions.SLOT_RE.matches(it) },
             lastCustom = lastCustom(raw["lastCustom"]),
             picks = picks(raw["picks"]),
@@ -53,7 +56,7 @@ object SnoozeStatsWire {
 
     /** What to add to the shared counts to take them from [before] to [after]. */
     fun voteDeltas(before: SnoozeStatsSnapshot, after: SnoozeStatsSnapshot) = VoteDeltas(
-        sets = counterDeltas(before.sets, after.sets) { SnoozeSuggestions.setH(it) },
+        sets = counterDeltas(before.sets, after.sets) { SnoozeSuggestions.setHalfLifeDays(it) },
         tod = counterDeltas(before.tod, after.tod) { SnoozeSuggestions.TOD_HALF_LIFE_DAYS },
     )
 

@@ -86,12 +86,6 @@ interface SnoozeStatsDao {
     }
 
     @Transaction
-    suspend fun replaceSets(sets: List<SnoozeSetEntity>) {
-        clearSets()
-        for (set in sets) upsertSet(set)
-    }
-
-    @Transaction
     suspend fun replaceCounts(sets: List<SnoozeSetEntity>, tod: List<SnoozeTodEntity>) {
         clearAll()
         for (set in sets) upsertSet(set)

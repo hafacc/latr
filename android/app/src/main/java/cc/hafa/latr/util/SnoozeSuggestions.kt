@@ -55,8 +55,10 @@ enum class RowIcon { OFFSET, TODAY_DAY, TODAY_NIGHT, TOMORROW, DAYS, WEEKDAY, MO
 object SnoozeSuggestions {
 
     private const val MS_PER_DAY = 24.0 * 60 * 60 * 1000
-    private const val SHORT_HALF_LIFE_DAYS = 21L
-    private const val LONG_HALF_LIFE_DAYS = 60L
+    // A set's half-life grows with how far ahead it points (see setHalfLifeDays); a simulation of snooze habits picked these.
+    private const val SET_HALF_LIFE_BASE_DAYS = 21L
+    private const val SET_HALF_LIFE_PER_DAY = 2L
+    private const val SET_HALF_LIFE_MAX_DAYS = 90L
     const val TOD_HALF_LIFE_DAYS = 21L
     const val SLOT_MINUTES = 5
     private const val DAY_BOUNDARY_HOUR = 5L
@@ -71,7 +73,7 @@ object SnoozeSuggestions {
     const val SHOWN_ROWS = 5
     const val DEEP_ROWS = 20
 
-    val KEY_RE = Regex("^(D(0|[1-9]\\d*)|W[1-4]|Wd[1-7]|Wn[1-7]|Dom1|Dom15|DomL|Mo[1-3])(@([01]\\d|2[0-3])[0-5][05]|_h([0-9]|1[0-2]))$")
+    val KEY_RE = Regex("^(D(0|[1-9]\\d*)|W[1-4]|Wd[1-7]|Wn[1-7]|Dom([1-9]|[12]\\d|3[01])|DomL[1-3]?|Mo[1-3])(@([01]\\d|2[0-3])[0-5][05]|_h([0-9]|1[0-2]))$")
     val SLOT_RE = Regex("^([01]\\d|2[0-3])[0-5][05]$")
     val PICK_RE = Regex("^([1-9]|1\\d|20|none)$")
 
@@ -93,7 +95,8 @@ object SnoozeSuggestions {
     private val WD_RE = Regex("^Wd([1-7])$")
     private val WN_RE = Regex("^Wn([1-7])$")
     private val MO_RE = Regex("^Mo([1-3])$")
-    private val LONG_PERIOD_RULES = setOf("Dom1", "Dom15", "DomL", "Mo1", "Mo2", "Mo3")
+    private val DOM_RE = Regex("^Dom([1-9]|[12]\\d|3[01])$")
+    private val FROM_MONTH_END_RE = Regex("^DomL([1-3]?)$")
 
     /** The set of pattern keys a commit from [at] to [target] matches. Empty if no date rule reaches it. */
     fun extract(at: Instant, target: Instant, zone: ZoneId): Set<PatternKey> =
@@ -109,7 +112,7 @@ object SnoozeSuggestions {
         if (d < 0) return emptySet()
         if (targetDay == snoozeDay(LocalDateTime.ofInstant(at, zone))) return setOf("D$d@$slot")
         val dow = targetDay.dayOfWeek.value
-        val candidates = mutableListOf("D$d", "Wd$dow", "Wn$dow", "Dom1", "Dom15", "DomL")
+        val candidates = mutableListOf("D$d", "Wd$dow", "Wn$dow", "Dom${targetDay.dayOfMonth}", "DomL", "DomL1", "DomL2", "DomL3")
         if (d % 7 == 0L && d in 7..28) candidates += "W${d / 7}"
         candidates += listOf("Mo1", "Mo2", "Mo3")
         return candidates.filter { clockRuleDay(it, anchor, at, zone) == targetDay }.map { "$it@$slot" }.toSet()
@@ -172,23 +175,36 @@ object SnoozeSuggestions {
         W_RE.matchEntire(dateRule)?.let { return anchor.plusWeeks(it.groupValues[1].toLong()) }
         WD_RE.matchEntire(dateRule)?.let { return nextWeekday(anchor, DayOfWeek.of(it.groupValues[1].toInt()), 0, 6) }
         WN_RE.matchEntire(dateRule)?.let { return nextWeekday(anchor, DayOfWeek.of(it.groupValues[1].toInt()), 7, 13) }
-        if (dateRule == "Dom1") return nextDayOfMonth(anchor.minusDays(1), 1)
-        if (dateRule == "Dom15") return nextDayOfMonth(anchor.minusDays(1), 15)
-        if (dateRule == "DomL") return nextMonthEnd(anchor.minusDays(1))
+        domRuleDay(dateRule, anchor.minusDays(1))?.let { return it }
         MO_RE.matchEntire(dateRule)?.let {
             return snoozeDay(LocalDateTime.ofInstant(now, zone)).plusMonths(it.groupValues[1].toLong())
         }
         return null
     }
 
-    private fun nextDayOfMonth(from: LocalDate, dayOfMonth: Int): LocalDate {
-        val thisMonth = from.withDayOfMonth(dayOfMonth)
-        return if (thisMonth > from) thisMonth else from.plusMonths(1).withDayOfMonth(dayOfMonth)
+    /** The first date strictly after [from] that [dayIn] picks in its month; a month where it gives no day is skipped. */
+    private fun nextMonthDay(from: LocalDate, dayIn: (YearMonth) -> Int?): LocalDate {
+        var month = YearMonth.from(from)
+        while (true) {
+            val candidate = dayIn(month)?.let { month.atDay(it) }
+            if (candidate != null && candidate > from) return candidate
+            month = month.plusMonths(1)
+        }
     }
 
-    private fun nextMonthEnd(from: LocalDate): LocalDate {
-        val thisMonthEnd = YearMonth.from(from).atEndOfMonth()
-        return if (thisMonthEnd > from) thisMonthEnd else YearMonth.from(from.plusMonths(1)).atEndOfMonth()
+    /** The next [dayOfMonth] strictly after [from], skipping months too short to have it. */
+    private fun nextDayOfMonth(from: LocalDate, dayOfMonth: Int): LocalDate =
+        nextMonthDay(from) { month -> dayOfMonth.takeIf { it <= month.lengthOfMonth() } }
+
+    /** The next date [back] days before a month's last strictly after [from]. */
+    private fun nextMonthEnd(from: LocalDate, back: Int = 0): LocalDate =
+        nextMonthDay(from) { month -> month.lengthOfMonth() - back }
+
+    /** The next date a day-of-month rule (Dom1..Dom31, DomL, DomL1..DomL3) names strictly after [from], or null for any other rule. */
+    private fun domRuleDay(dateRule: String, from: LocalDate): LocalDate? {
+        DOM_RE.matchEntire(dateRule)?.let { return nextDayOfMonth(from, it.groupValues[1].toInt()) }
+        FROM_MONTH_END_RE.matchEntire(dateRule)?.let { return nextMonthEnd(from, it.groupValues[1].toIntOrNull() ?: 0) }
+        return null
     }
 
     /** The calendar day this instant belongs to for pattern purposes: a 05:00 boundary, so 1am counts as "last night". */
@@ -221,41 +237,18 @@ object SnoozeSuggestions {
         else -> "D"
     }
 
-    private fun classH(dateRule: String): Long = if (dateRule in LONG_PERIOD_RULES) LONG_HALF_LIFE_DAYS else SHORT_HALF_LIFE_DAYS
+    /** Half-life in days of the counts of a set holding [members]: [SET_HALF_LIFE_BASE_DAYS] plus [SET_HALF_LIFE_PER_DAY] for each day ahead the set points (its largest `D<n>`), at most [SET_HALF_LIFE_MAX_DAYS]. */
+    private fun setHalfLifeDays(members: Set<PatternKey>): Long {
+        val daysAhead = members.maxOfOrNull { D_RE.matchEntire(dateRuleOf(it))?.groupValues?.get(1)?.toLong() ?: 0L } ?: 0L
+        return minOf(SET_HALF_LIFE_MAX_DAYS, SET_HALF_LIFE_BASE_DAYS + SET_HALF_LIFE_PER_DAY * daysAhead)
+    }
 
-    private fun classHForKey(key: PatternKey): Long = classH(dateRuleOf(key))
-
-    /** A set's half-life is the longest among its members'. */
-    private fun setH(members: Set<PatternKey>): Long = members.maxOf { classHForKey(it) }
-
-    fun setH(id: String): Long = setH(splitSetId(id))
+    /** Half-life in days of a set's counts. */
+    fun setHalfLifeDays(id: String): Long = setHalfLifeDays(splitSetId(id))
 
     fun setId(keys: Set<PatternKey>): String = keys.sorted().joinToString("__")
 
     private fun splitSetId(id: String): Set<PatternKey> = id.split("__").toSet()
-
-    /** The day count of the one D-rule key among [keys], or null unless there is exactly one. */
-    private fun dayCountOf(keys: Collection<PatternKey>): Long? =
-        keys.mapNotNull { D_RE.matchEntire(dateRuleOf(it))?.groupValues?.get(1)?.toLong() }.singleOrNull()
-
-    /** A set's keys as they read now: none if its clock keys disagree about the day (older builds' 7- and 14-day sets), no offsets off its clock time's day (older builds saved some across midnight). */
-    private fun liveMembers(id: String): Set<PatternKey> {
-        val keys = splitSetId(id)
-        val timed = keys.filter { isTimedKey(it) }.toSet()
-        val days = dayCountOf(timed) ?: return timed
-        val consistent = timed.all { key ->
-            val rule = dateRuleOf(key)
-            when {
-                W_RE.matches(rule) -> rule.drop(1).toLong() * 7 == days
-                WD_RE.matches(rule) -> days <= 6
-                WN_RE.matches(rule) -> days in 7..13
-                else -> true
-            }
-        }
-        if (!consistent) return emptySet()
-        val offsetDays = dayCountOf(keys.filter { !isTimedKey(it) })
-        return if (offsetDays != null && offsetDays - days in 0..1) keys else timed
-    }
 
     private fun decayFactor(ageMs: Long, halfLifeDays: Long): Double =
         2.0.pow(-(ageMs / MS_PER_DAY) / halfLifeDays)
@@ -335,7 +328,7 @@ object SnoozeSuggestions {
         if (keys.isNotEmpty()) {
             id = setId(keys)
             prevSet = stats.sets[id]
-            sets = sets + (id to bump(prevSet, at, setH(keys)))
+            sets = sets + (id to bump(prevSet, at, setHalfLifeDays(keys)))
         }
         val atInstant = Instant.ofEpochMilli(at)
         val targetTime = slotTime(target, zone)
@@ -374,43 +367,6 @@ object SnoozeSuggestions {
             undoNearbySets = nearbySets,
             undoNearbyTod = nearbyTod,
         )
-    }
-
-    /** A clock key as builds before the first-hit rule resolved it: its date rule counted from [at]'s snooze day. For [upgradeLegacySets] only. */
-    private fun legacyClockTime(key: PatternKey, at: Instant, zone: ZoneId): Long? {
-        if (!isTimedKey(key) || !KEY_RE.matches(key)) return null
-        val from = snoozeDay(LocalDateTime.ofInstant(at, zone))
-        val dateRule = dateRuleOf(key)
-        val day = when (dateRule) {
-            "Dom1" -> nextDayOfMonth(from, 1)
-            "Dom15" -> nextDayOfMonth(from, 15)
-            "DomL" -> nextMonthEnd(from)
-            else -> MO_RE.matchEntire(dateRule)?.let { from.plusMonths(it.groupValues[1].toLong()) }
-                ?: offsetRuleDay(dateRule, from)
-                ?: return null
-        }
-        return onSnoozeDay(day, slotClockMinutes(key.substringAfter('@')), zone).takeIf { it > at.toEpochMilli() + MIN_LEAD_MS }
-    }
-
-    /** Sets saved before the first-hit rule, re-learned from the target their clock keys named at their last commit; sets that land on the same new id merge. A set whose clock keys don't agree on one target is kept as saved. */
-    fun upgradeLegacySets(sets: Map<String, SetStat>, zone: ZoneId): Map<String, SetStat> {
-        val out = mutableMapOf<String, SetStat>()
-        for ((id, stat) in sets) {
-            val at = Instant.ofEpochMilli(stat.t)
-            val targets = splitSetId(id).filter { isTimedKey(it) }.map { legacyClockTime(it, at, zone) }.toSet()
-            val target = targets.singleOrNull()
-            val keys = if (target != null) extract(at, Instant.ofEpochMilli(target), zone) else emptySet()
-            val newId = if (keys.isNotEmpty()) setId(keys) else id
-            val prev = out[newId]
-            out[newId] = if (prev == null) {
-                stat
-            } else {
-                val halfLife = setH(newId)
-                val t = maxOf(prev.t, stat.t)
-                SetStat(prev.c * decayFactor(t - prev.t, halfLife) + stat.c * decayFactor(t - stat.t, halfLife), t)
-            }
-        }
-        return out
     }
 
     /** Reverts exactly what [result] changed. */
@@ -474,9 +430,8 @@ object SnoozeSuggestions {
         val membersById = mutableMapOf<String, Set<PatternKey>>()
         for (partition in partitions) {
             for ((id, s) in partition.sets) {
-                val members = membersById.getOrPut(id) { liveMembers(id) }
-                if (members.isEmpty()) continue
-                val live = s.c * decayFactor(nowMillis - s.t, setH(id))
+                membersById.getOrPut(id) { splitSetId(id) }
+                val live = s.c * decayFactor(nowMillis - s.t, setHalfLifeDays(id))
                 if (live <= 0.0) continue
                 liveById[id] = (liveById[id] ?: 0.0) + live
             }
@@ -541,16 +496,16 @@ object SnoozeSuggestions {
         return last.target
     }
 
-    // On a tie, after clock time over offset, lower wins: a day count landing today/tomorrow, then a named weekday/day of month, then a count of days/weeks/months.
+    // On a tie, after clock time over offset, lower wins: a day count landing today/tomorrow, then a named weekday, then a count of days/weeks/months, then a day of the month, which nearly every snooze also matches.
     private fun tieRank(key: PatternKey, time: Long, now: Instant, zone: ZoneId): Int {
         val dateRule = dateRuleOf(key)
         return when {
             D_RE.matches(dateRule) -> if (labelDist(time, now, zone) <= 1) 0 else 4
             WD_RE.matches(dateRule) -> 1
             WN_RE.matches(dateRule) -> 2
-            dateRule == "Dom1" || dateRule == "Dom15" || dateRule == "DomL" -> 3
             W_RE.matches(dateRule) -> 5
-            else -> 6
+            MO_RE.matches(dateRule) -> 6
+            else -> 7
         }
     }
 
@@ -688,33 +643,36 @@ object SnoozeSuggestions {
 
     private data class DayPhrase(val kind: String, val text: String, val adjectival: Boolean)
 
-    private fun dayPhrase(dateRule: String, dist: Int, weekday: DayOfWeek): DayPhrase {
+    private fun ordinal(n: Int): String {
+        val suffix = when {
+            n % 100 in 11..13 -> "th"
+            n % 10 == 1 -> "st"
+            n % 10 == 2 -> "nd"
+            n % 10 == 3 -> "rd"
+            else -> "th"
+        }
+        return "$n$suffix"
+    }
+
+    private fun dayPhrase(dateRule: String, dist: Int, day: LocalDate): DayPhrase {
+        val weekday = day.dayOfWeek
         val today = DayPhrase("today", "", adjectival = false)
         if (dist == 1) return DayPhrase("tomorrow", "Tomorrow", adjectival = true)
-        if (D_RE.matches(dateRule) || W_RE.matches(dateRule)) {
+        if (D_RE.matches(dateRule) || W_RE.matches(dateRule) || WD_RE.matches(dateRule) || WN_RE.matches(dateRule)) {
             return when {
                 dist == 0 -> today
-                dist <= 6 -> DayPhrase("this", "This ${dayName(weekday)}", adjectival = true)
-                dist <= 13 -> DayPhrase("next", "Next ${dayName(weekday)}", adjectival = true)
+                dist <= 7 -> DayPhrase("this", "This ${dayName(weekday)}", adjectival = true)
+                dist <= 14 -> DayPhrase("next", "Next ${dayName(weekday)}", adjectival = true)
                 dist % 7 == 0 && dist <= 28 ->
                     DayPhrase("inWeeks", if (dist == 7) "In a week" else "In ${dist / 7} weeks", adjectival = false)
                 else -> DayPhrase("inDays", "In $dist days", adjectival = false)
             }
         }
-        if (WD_RE.matches(dateRule) || WN_RE.matches(dateRule)) {
-            val name = dayName(weekday)
-            return when {
-                dist == 0 -> today
-                dist <= 6 -> DayPhrase("this", "This $name", adjectival = true)
-                dist <= 13 -> DayPhrase("next", "Next $name", adjectival = true)
-                dist == 14 -> DayPhrase("inTwoWeeks", "$name in 2 weeks", adjectival = false)
-                else -> DayPhrase("inDays", "In $dist days", adjectival = false)
-            }
-        }
+        val fromMonthEnd = FROM_MONTH_END_RE.matchEntire(dateRule)?.groupValues?.get(1)
         val text = when {
-            dateRule == "Dom1" -> "The 1st"
-            dateRule == "Dom15" -> "The 15th"
-            dateRule == "DomL" -> "End of month"
+            fromMonthEnd == "" -> "End of month"
+            fromMonthEnd != null -> "The ${ordinal(day.dayOfMonth)}"
+            DOM_RE.matches(dateRule) -> "The ${ordinal(dateRule.removePrefix("Dom").toInt())}"
             else -> {
                 val n = MO_RE.matchEntire(dateRule)?.groupValues?.get(1)?.toInt() ?: 1
                 if (n == 1) "In a month" else "In $n months"
@@ -725,10 +683,10 @@ object SnoozeSuggestions {
 
     private fun phraseFor(key: PatternKey, resolvedEpoch: Long, now: Instant, zone: ZoneId): DayPhrase {
         val day = snoozeDay(LocalDateTime.ofInstant(Instant.ofEpochMilli(resolvedEpoch), zone))
-        return dayPhrase(dateRuleOf(key), labelDist(resolvedEpoch, now, zone), day.dayOfWeek)
+        return dayPhrase(dateRuleOf(key), labelDist(resolvedEpoch, now, zone), day)
     }
 
-    /** Which day phrase a label uses (today, tomorrow, inDays, inWeeks, this, next, inTwoWeeks, calendar). */
+    /** Which day phrase a label uses (today, tomorrow, inDays, inWeeks, this, next, calendar). */
     internal fun phraseKind(key: PatternKey, resolvedEpoch: Long, now: Instant, zone: ZoneId): String =
         phraseFor(key, resolvedEpoch, now, zone).kind
 
@@ -815,7 +773,7 @@ object SnoozeSuggestions {
         return when {
             dist == 0 -> if (region == "morning" || region == "afternoon") RowIcon.TODAY_DAY else RowIcon.TODAY_NIGHT
             dist == 1 -> RowIcon.TOMORROW
-            D_RE.matches(dateRule) || W_RE.matches(dateRule) -> if (dist >= 14) RowIcon.DAYS else RowIcon.WEEKDAY
+            D_RE.matches(dateRule) || W_RE.matches(dateRule) -> if (dist >= 15) RowIcon.DAYS else RowIcon.WEEKDAY
             WD_RE.matches(dateRule) || WN_RE.matches(dateRule) -> RowIcon.WEEKDAY
             else -> RowIcon.MONTHLY
         }

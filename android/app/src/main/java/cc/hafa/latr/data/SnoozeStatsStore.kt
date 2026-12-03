@@ -97,19 +97,13 @@ class SnoozeStatsStore(
             dao.clearAll()
             userPreferences.lastCustomTarget = null
             userPreferences.lastCustomAt = null
-            userPreferences.snoozeSetsVersion = SETS_VERSION
             // Creates the identity whose absence marks a restore.
             userPreferences.deviceId
             return SnoozeStatsSnapshot()
         }
-        var sets = dao.getAllSets()
+        val sets = dao.getAllSets()
             .filter { SnoozeSuggestions.isValidSetId(it.id) }
             .associate { it.id to SetStat(it.c, it.t) }
-        if (userPreferences.snoozeSetsVersion < SETS_VERSION) {
-            sets = SnoozeSuggestions.upgradeLegacySets(sets, zoneProvider())
-            dao.replaceSets(sets.map { (id, s) -> SnoozeSetEntity(id, s.c, s.t) })
-            userPreferences.snoozeSetsVersion = SETS_VERSION
-        }
         val tod = dao.getAllTod()
             .filter { SnoozeSuggestions.SLOT_RE.matches(it.slot) }
             .associate { it.slot to SetStat(it.c, it.t) }
@@ -316,7 +310,7 @@ class SnoozeStatsStore(
     private fun addVotes(uid: String, deltas: VoteDeltas, extra: Map<String, Any?>) {
         val fs = firestore ?: return
         val votes = extra.toMutableMap()
-        if (deltas.sets.isNotEmpty()) votes["sets"] = increments(deltas.sets)
+        if (deltas.sets.isNotEmpty()) votes[SnoozeStatsWire.SHARED_SETS_FIELD] = increments(deltas.sets)
         if (deltas.tod.isNotEmpty()) votes["tod"] = increments(deltas.tod)
         if (votes.isEmpty()) return
         statsDoc(fs, uid)
@@ -327,8 +321,6 @@ class SnoozeStatsStore(
     companion object {
         private const val TAG = "SnoozeStatsStore"
 
-        /** The version of Room's sets; older ones were saved before clock keys counted from their first hit, and are upgraded on load. */
-        const val SETS_VERSION = 2
         private val BASE_RETRY_DELAY = 1.seconds
         private val MAX_RETRY_DELAY = 30.seconds
         private const val RETRY_SHIFT_CAP = 5
