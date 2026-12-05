@@ -7,7 +7,7 @@
     },
     {
       "heading": "Signed in with Google",
-      "body": "Your todos and a count of the snooze times you pick are stored in Google Firebase under your Google account, so they sync between your devices. The account and its storage are shared with Inbox (inbox.hafa.cc), an email app by the same developer: Inbox can show your todos, and both apps learn from one count of snooze times. Signing in to Latr gives neither app access to your mail. Google gives Latr your name, email and profile photo, shown in the account menu and kept with the account. Other users can't read your data. Signing out removes it from the device you sign out on."
+      "body": "Your todos and a count of the snooze times you pick are stored in Google Firebase under your Google account, so they sync between your devices. The account and its storage are shared with Inbox (inbox.hafa.cc), an email app by the same developer: Inbox can show your todos, and both apps learn from one count of snooze times. Signing in to Latr gives neither app access to your mail. Google gives Latr your name, email and profile photo, shown in the account menu and kept with the account. On Android, each phone also stores a notification token and the time of the next snooze it waits on, so it can remind you when a snooze ends. Other users can't read your data. Signing out removes it from the device you sign out on, and that phone's token from the account."
     },
     {
       "heading": "Improve snooze suggestions",

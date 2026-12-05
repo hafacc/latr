@@ -131,12 +131,15 @@ dependencies {
 
     // ViewModel Compose
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    // Whether the app is on screen, when a snooze reminder is due.
+    implementation(libs.androidx.lifecycle.process)
 
     // Firebase
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.functions)
+    implementation(libs.firebase.messaging)
 
     // Credential Manager (Google Sign-In)
     implementation(libs.credentials)

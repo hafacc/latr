@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- API < 31. The snooze identity must not follow a backup to another device; nor may Firestore caches, this project's or the old one's. -->
+<!-- API < 31. The snooze identity must not follow a backup to another device; nor may the push token and snooze alarm state, nor Firestore caches, this project's or the old one's. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="snooze_identity.xml" />
+    <exclude domain="sharedpref" path="devices.xml" />
+    <exclude domain="sharedpref" path="snooze-alarm.xml" />
     <exclude domain="database" path="firestore.%5BDEFAULT%5D.hafa-inbox.%28default%29" />
     <exclude domain="database" path="firestore.%5BDEFAULT%5D.hafa-inbox.%28default%29-journal" />
     <exclude domain="database" path="firestore.%5BDEFAULT%5D.hafa-inbox.%28default%29-wal" />

@@ -26,6 +26,12 @@ class TodoStoreHolder(
     private val userPreferences: UserPreferences,
     private val authManager: AuthManager?,
     private val scope: CoroutineScope,
+    // Runs before signing out of account [uid], while its rules still allow writes.
+    private val beforeSignOut: suspend (uid: String) -> Unit = {},
+    // Puts back what [beforeSignOut] undid, when unsent writes then hold the sign-out back.
+    private val onSignOutHeld: (uid: String) -> Unit = {},
+    // Runs once the account has been left, by sign-out or by deleting it.
+    private val afterLeaving: suspend (accountDeleted: Boolean) -> Unit = {},
 ) {
     private val roomStore = RoomTodoStore(dao)
     private val firestore: FirebaseFirestore?
@@ -94,18 +100,27 @@ class TodoStoreHolder(
             .map { }
     }
 
-    /** [SignOutResult.PENDING] means nothing changed: some writes haven't reached the account, and [force] wasn't set. [beforeTerminate] detaches other Firestore listeners. */
+    /** [SignOutResult.PENDING] means still signed in: some writes haven't reached the account, and [force] wasn't set. [beforeTerminate] detaches other Firestore listeners. */
     suspend fun signOut(force: Boolean = false, beforeTerminate: suspend () -> Unit = {}): SignOutResult {
         val am = authManager ?: return SignOutResult.DONE
         return if (!force && !pendingWritesSent()) {
             SignOutResult.PENDING
         } else {
             withContext(NonCancellable) {
-                accountCopy = null
-                am.signOut()
-                leaveFirestore(beforeTerminate)
+                val uid = am.uid
+                uid?.let { beforeSignOut(it) }
+                // That can take seconds, in which more can be written.
+                if (!force && uid != null && !pendingWritesSent()) {
+                    onSignOutHeld(uid)
+                    SignOutResult.PENDING
+                } else {
+                    accountCopy = null
+                    am.signOut()
+                    leaveFirestore(beforeTerminate)
+                    afterLeaving(false)
+                    SignOutResult.DONE
+                }
             }
-            SignOutResult.DONE
         }
     }
 
@@ -160,6 +175,7 @@ class TodoStoreHolder(
                 if (kept != null) dao.replaceAll(kept.todos) else dao.deleteAll()
                 leaveFirestore(beforeTerminate)
                 if (kept != null) keepCounts(kept.counts)
+                afterLeaving(true)
             }
         }
         return deleted
