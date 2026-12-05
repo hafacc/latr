@@ -34,6 +34,9 @@ export type Todo = {
 export const FILTERS = ["ACTIVE", "SNOOZED", "DONE", "ALL"] as const;
 export type Filter = (typeof FILTERS)[number];
 
+/** The lists the app shows; `ALL` is only for reordering, and search covers everything. */
+export type View = Exclude<Filter, "ALL">;
+
 export function newTodo(text = ""): Todo {
   const now = Date.now();
   return {

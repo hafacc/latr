@@ -135,3 +135,32 @@ export function completeTag(
     };
   }
 }
+
+const NOT_KEY_CHARS = /[^\p{L}\p{Nd}\p{M}_]+/gu;
+const KEY_EDGES = /^[-_]+|[-_]+$/g;
+
+/**
+ * The key a tag name (without `#`) matches by: lower case, each run of anything but letters,
+ * digits, marks and `_` as one `-`, `-` and `_` trimmed from each `/`-separated part, empty parts
+ * dropped. `Read-Later` and `read--later` both give `read-later`.
+ */
+export function tagKey(name: string): string {
+  return name
+    .split("/")
+    .map((part) =>
+      part.toLowerCase().replace(NOT_KEY_CHARS, "-").replace(KEY_EDGES, ""),
+    )
+    .filter((part) => part !== "")
+    .join("/");
+}
+
+/** The tags in `text` by {@link tagKey}, in tag order, each with its first spelling (without `#`). */
+export function tagSpellings(text: string): Map<string, string> {
+  const spellings = new Map<string, string>();
+  for (const tag of parseTags(maskWebLinks(text))) {
+    const name = text.slice(tag.start + 1, tag.end);
+    const key = tagKey(name);
+    if (!spellings.has(key)) spellings.set(key, name);
+  }
+  return spellings;
+}

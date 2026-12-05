@@ -1,88 +1,119 @@
+<!-- @component The lists beside the page on desktop, as inbox's sidebar: New todo, Active, Snoozed and Done, and the account at the foot; hideable to a rail of icons that widens again on hover. -->
 <script lang="ts">
+import ListPlus from "@lucide/svelte/icons/list-plus";
 import PanelLeftClose from "@lucide/svelte/icons/panel-left-close";
 import PanelLeftOpen from "@lucide/svelte/icons/panel-left-open";
-import { FILTERS, type Filter } from "../utils/todo";
-import { FILTER_META } from "./filters";
+import { VIEW_META, VIEWS, type View } from "./filters";
 import Logo from "./logo.svelte";
 import SidebarAccount from "./sidebar-account.svelte";
 
 let {
   filter,
   onFilter,
+  onNewTodo,
   counts,
   collapsed,
   onToggleCollapsed,
 }: {
-  filter: Filter;
-  onFilter: (filter: Filter) => void;
-  counts: Partial<Record<Filter, number>>;
+  /** the list shown */
+  filter: View;
+  /** show another list */
+  onFilter: (filter: View) => void;
+  /** start a new todo */
+  onNewTodo: () => void;
+  /** how many todos each list holds, where shown */
+  counts: Partial<Record<View, number>>;
+  /** whether it is folded to a rail of icons */
   collapsed: boolean;
+  /** fold it or unfold it */
   onToggleCollapsed: () => void;
 } = $props();
 
 const expandedOnly =
-  "group-data-[collapsed=true]/sidebar:hidden group-data-[collapsed=true]/sidebar:group-hover/sidebar:inline";
+  "sidebar-collapsed:hidden sidebar-collapsed:group-hover/sidebar:inline";
+const railPadding =
+  "px-3 sidebar-collapsed:px-[calc((2.5rem-18px)/2)] sidebar-collapsed:group-hover/sidebar:px-3";
 </script>
 
 <aside
-  data-collapsed={collapsed}
-  class="group/sidebar hidden md:flex flex-col fixed inset-y-0 left-0 z-20 bg-surface-muted transition-[width] duration-200 ease-out w-60 data-[collapsed=true]:w-14 data-[collapsed=true]:hover:w-60 overflow-hidden px-2 py-4"
+  class="group/sidebar hidden md:flex flex-col fixed inset-y-0 left-0 z-20 bg-surface-muted transition-[width,box-shadow] duration-200 ease-out w-60 sidebar-collapsed:w-16 sidebar-collapsed:hover:w-60 sidebar-collapsed:hover:shadow-raised overflow-hidden px-3 pb-4"
 >
-  <div class="flex items-center justify-between h-8 px-2 mb-3">
-    <span class="flex items-center gap-2.5">
-      <Logo class="w-5 h-5 shrink-0 text-accent" />
-      <span class={["font-semibold text-base tracking-tight", expandedOnly]}>
-        Latr
-      </span>
+  <div
+    class="h-16 shrink-0 flex items-center gap-3 px-3 sidebar-collapsed:px-0 sidebar-collapsed:group-hover/sidebar:px-3"
+  >
+    <span
+      class="flex sidebar-collapsed:hidden sidebar-collapsed:group-hover/sidebar:flex"
+    >
+      <Logo class="w-6 h-6 shrink-0 text-accent" />
+    </span>
+    <span class={["text-base font-semibold tracking-[-0.01em]", expandedOnly]}>
+      Latr
     </span>
     <button
       type="button"
       onclick={onToggleCollapsed}
-      class="p-1.5 rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text transition-colors group-data-[collapsed=true]/sidebar:hidden group-data-[collapsed=true]/sidebar:group-hover/sidebar:block"
+      class="ml-auto sidebar-collapsed:ml-0 sidebar-collapsed:group-hover/sidebar:ml-auto w-7 h-7 sidebar-collapsed:w-10 sidebar-collapsed:h-10 sidebar-collapsed:group-hover/sidebar:w-7 sidebar-collapsed:group-hover/sidebar:h-7 shrink-0 flex items-center justify-center rounded-full text-text-secondary hover:bg-surface-hover hover:text-text transition-colors"
       aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
       title={collapsed ? "Expand" : "Collapse"}
     >
-      {#if collapsed}
-        <PanelLeftOpen class="w-4 h-4" />
-      {:else}
-        <PanelLeftClose class="w-4 h-4" />
-      {/if}
+      <PanelLeftOpen class="hidden sidebar-collapsed:block w-[18px] h-[18px]" />
+      <PanelLeftClose class="sidebar-collapsed:hidden w-[18px] h-[18px]" />
     </button>
   </div>
 
-  <nav aria-label="Filters" class="flex-1 space-y-0.5">
-    {#each FILTERS as f (f)}
-      {@const { label, icon: Icon } = FILTER_META[f]}
-      {@const active = f === filter}
-      {@const count = counts[f]}
+  <button
+    type="button"
+    onmousedown={(event) => {
+      // The editor stays focused, so the new todo ends its edit after dropping older undos.
+      event.preventDefault();
+    }}
+    onclick={onNewTodo}
+    title="New todo (n)"
+    aria-keyshortcuts="n"
+    class={[
+      "h-10 shrink-0 flex items-center gap-3 rounded-full bg-accent text-on-accent text-sm font-semibold hover:bg-accent-strong transition-colors",
+      railPadding,
+    ]}
+  >
+    <ListPlus class="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+    <span class={["flex-1 text-left", expandedOnly]}>New todo</span>
+  </button>
+
+  <nav
+    aria-label="Lists"
+    class="flex-1 min-h-0 -m-1 mt-3 p-1 overflow-y-auto overflow-x-hidden [scrollbar-width:none] flex flex-col gap-0.5"
+  >
+    {#each VIEWS as view (view)}
+      {@const { label, icon: Icon } = VIEW_META[view]}
+      {@const active = view === filter}
+      {@const count = counts[view]}
       <button
         type="button"
-        onmousedown={(e) => {
+        onmousedown={(event) => {
           // The editor stays focused, so the filter change ends its edit after dropping older undos.
-          e.preventDefault();
+          event.preventDefault();
         }}
-        onclick={() => onFilter(f)}
+        onclick={() => onFilter(view)}
         aria-current={active ? "page" : undefined}
+        title={label}
         class={[
-          "w-full flex items-center gap-2.5 px-2.5 h-8 rounded-[10px] text-sm transition-colors",
+          "h-10 relative w-full shrink-0 flex items-center gap-3 rounded-full text-left text-sm transition-[background-color,box-shadow,color] duration-150",
+          railPadding,
           active
-            ? "bg-surface-hover text-text font-medium"
-            : "text-text hover:bg-surface-hover",
+            ? "bg-surface text-text font-semibold shadow-pill"
+            : "text-text-secondary hover:bg-surface-hover hover:text-text",
         ]}
       >
         <Icon
-          class={[
-            "w-4 h-4 shrink-0",
-            active ? "text-accent" : "text-text-secondary",
-          ]}
+          class={["w-[18px] h-[18px] shrink-0", active && "text-accent"]}
+          aria-hidden="true"
         />
-        <span class={["flex-1 text-left truncate", expandedOnly]}>
-          {label}
-        </span>
+        <span class={["flex-1 truncate", expandedOnly]}>{label}</span>
         {#if count !== undefined && count > 0}
           <span
             class={[
-              "text-[12.5px] text-text-secondary tabular-nums",
+              "text-[13px] tabular-nums",
+              !active && "text-text-secondary",
               expandedOnly,
             ]}
           >

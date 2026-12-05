@@ -60,7 +60,8 @@ export interface TodoStore {
   delete(todo: Todo): Promise<void>;
   /** Saves `put` (inserting rows it doesn't have) and deletes `remove`, as one write. */
   apply(put: Todo[], remove: Todo[]): Promise<void>;
-  clearAllDone(): Promise<Todo[]>;
+  /** Deletes every done todo and returns them at once, without waiting for the save. */
+  clearAllDone(): Todo[];
   restoreMany(todos: Todo[]): Promise<void>;
   dispose(): void;
 }
@@ -94,7 +95,7 @@ abstract class BaseTodoStore implements TodoStore {
   abstract update(todo: Todo): Promise<void>;
   abstract delete(todo: Todo): Promise<void>;
   abstract apply(put: Todo[], remove: Todo[]): Promise<void>;
-  abstract clearAllDone(): Promise<Todo[]>;
+  abstract clearAllDone(): Todo[];
   abstract restoreMany(todos: Todo[]): Promise<void>;
   abstract dispose(): void;
 }
@@ -177,7 +178,7 @@ export class LocalTodoStore extends BaseTodoStore {
     this.commit(upsert(this.todos, put).filter((t) => !removedIds.has(t.id)));
   }
 
-  async clearAllDone(): Promise<Todo[]> {
+  clearAllDone(): Todo[] {
     const done = this.todos.filter((t) => t.state === "DONE");
     if (done.length === 0) return [];
     this.tombstone(done);
@@ -325,7 +326,7 @@ export class FirestoreTodoStore extends BaseTodoStore {
     await batch.commit();
   }
 
-  async clearAllDone(): Promise<Todo[]> {
+  clearAllDone(): Todo[] {
     const done = this.todos.filter((t) => t.state === "DONE");
     if (done.length === 0) return [];
     this.todos = this.todos.filter((t) => t.state !== "DONE");
@@ -334,7 +335,9 @@ export class FirestoreTodoStore extends BaseTodoStore {
     for (const t of done) {
       batch.set(doc(this.col, t.id), this.tombstone(), { merge: true });
     }
-    await batch.commit();
+    void batch
+      .commit()
+      .catch((error) => console.error("clearing done todos failed", error));
     return done;
   }
 

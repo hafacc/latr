@@ -28,8 +28,8 @@ let {
   repeat,
   onPick,
   onRepeat,
+  inSheet = false,
   step = $bindable("menu"),
-  repeatTimeStep = $bindable(false),
 }: {
   repeat: Repeat | null;
   onPick: (
@@ -37,9 +37,11 @@ let {
     source: SnoozeSource,
     pickedKey?: string,
   ) => void;
-  onRepeat: (draft: RepeatDraft) => void;
+  // Without it the menu offers no Repeat row (a bundle's).
+  onRepeat?: (draft: RepeatDraft) => void;
+  // Whether a sheet around it titles each step.
+  inSheet?: boolean;
   step?: SnoozeMenuStep;
-  repeatTimeStep?: boolean;
 } = $props();
 
 const MENU_CLOCK_TICK_MS = 30_000;
@@ -70,22 +72,28 @@ $effect(() => {
       step = "menu";
     }}
   />
-{:else if step === "repeat"}
+{:else if step === "repeat" && onRepeat}
   <RepeatEditor
     {repeat}
+    titled={!inSheet}
     onSave={onRepeat}
     onBack={() => {
       step = "menu";
     }}
-    bind:timeStep={repeatTimeStep}
   />
 {:else}
-  <div class="flex flex-col gap-0.5 p-1.5">
-    <div
-      class="px-2.5 pt-2 pb-1.5 text-[12.5px] font-semibold text-text-secondary max-md:hidden"
-    >
-      Snooze until
-    </div>
+  <div
+    class="flex flex-col gap-0.5 p-1.5"
+    role="menu"
+    aria-label="Snooze until"
+  >
+    {#if !inSheet}
+      <div
+        class="px-2.5 pt-2 pb-1.5 text-[12.5px] font-semibold text-text-secondary"
+      >
+        Snooze until
+      </div>
+    {/if}
     {#each app.snoozeRows as row (`${row.keyId}-${row.time}`)}
       <MenuRowButton
         icon={ROW_ICONS[row.icon]}
@@ -116,7 +124,9 @@ $effect(() => {
         step = "custom";
       }}
     />
-    {#if repeat}
+    {#if !onRepeat}
+      <!-- A bundle's todos have no one rule to repeat by. -->
+    {:else if repeat}
       <MenuRowButton
         icon={RepeatIcon}
         tint="accentStrong"

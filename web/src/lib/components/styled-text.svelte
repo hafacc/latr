@@ -1,8 +1,12 @@
-<!-- @component Renders `*bold*` / `_italic_` with the markers kept, dimmed, `#tags` as chips, and, with `links`, web addresses as links opening in a new tab. -->
+<!-- @component Renders `*bold*` / `_italic_` with the markers kept, dimmed, `#tags` as chips, and, with `links`, web addresses as links opening in a new tab. Its first line is marked so a todo row can set it semibold. -->
 <script lang="ts">
 import { type StyledNode, styledTree } from "../utils/inline-style";
 
 let { text, links = false }: { text: string; links?: boolean } = $props();
+
+const lineEnd = $derived(text.indexOf("\n"));
+const firstLine = $derived(lineEnd < 0 ? text : text.slice(0, lineEnd));
+const rest = $derived(lineEnd < 0 ? "" : text.slice(lineEnd));
 </script>
 
 <!-- Spans with the editor's classes, not <strong>/<em>, so a row looks the same at rest and while editing. -->
@@ -33,4 +37,5 @@ let { text, links = false }: { text: string; links?: boolean } = $props();
     {/if}
   {/each}
 {/snippet}
-{@render render(styledTree(text))}
+<span class="todo-first-line">{@render render(styledTree(firstLine))}</span>
+{@render render(styledTree(rest))}

@@ -2,8 +2,6 @@
 import ArrowLeft from "@lucide/svelte/icons/arrow-left";
 import ChevronLeft from "@lucide/svelte/icons/chevron-left";
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
-import Clock from "@lucide/svelte/icons/clock";
-import { flushSync } from "svelte";
 import { getAppState } from "../utils/app-state.svelte";
 import {
   formatClockMinutes,
@@ -15,6 +13,7 @@ import {
   toYmd,
   WEEKDAY_SHORT,
 } from "../utils/calendar";
+import { formatPickedTime, LABEL_LOCALE } from "../utils/format";
 import { desktop } from "../utils/media.svelte";
 import {
   type QuickTime,
@@ -36,7 +35,9 @@ function initialPick(
   quickTimes: QuickTime[],
 ): { ymd: string; time: string } {
   let best: QuickTime | null = null;
-  for (const q of quickTimes) if (!best || q.weight > best.weight) best = q;
+  for (const quick of quickTimes) {
+    if (!best || quick.weight > best.weight) best = quick;
+  }
   const today = toYmd(now);
   if (best) {
     const epoch = quickTimeEpoch(today, best.clockMinutes);
@@ -49,11 +50,19 @@ function initialPick(
 }
 
 const navButton =
-  "w-7 h-7 flex items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover disabled:text-muted disabled:hover:bg-transparent transition-colors";
+  "w-9 h-9 max-md:w-[48px] max-md:h-[48px] shrink-0 flex items-center justify-center rounded-full text-text-secondary hover:bg-surface-hover disabled:text-border-strong disabled:hover:bg-transparent transition-colors";
+const dayLabel = new Intl.DateTimeFormat(LABEL_LOCALE, {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+});
 
 const app = getAppState();
+// `now` only ticks every 30 s, and the default must not be a time already past.
+app.refreshNow();
 const initial = initialPick(new Date(app.now), app.snoozeQuickTimes);
 const initialDate = parseYmd(initial.ymd);
+const timeId = $props.id();
 
 let selected = $state(initial.ymd);
 let view = $state({
@@ -61,12 +70,15 @@ let view = $state({
   month: initialDate.getMonth(),
 });
 let customTime = $state(initial.time);
-// Phones pick a time on a step of its own, like Android; the date step shows only the quick times.
-let timeStep = $state(false);
 let timeInput = $state<HTMLInputElement>();
 
 const today = $derived(new Date(app.now));
 const grid = $derived(monthGrid(view.year, view.month, today));
+const weeks = $derived(
+  Array.from({ length: grid.length / 7 }, (_, week) =>
+    grid.slice(week * 7, week * 7 + 7),
+  ),
+);
 const atCurrentMonth = $derived(
   view.year === today.getFullYear() && view.month === today.getMonth(),
 );
@@ -78,17 +90,16 @@ const customEpoch = $derived.by(() => {
   return date.getTime() > app.now ? date.getTime() : null;
 });
 
+// Phones wait for a tap on the field, so the keyboard doesn't cover the calendar.
+$effect(() => {
+  if (!desktop.current) return;
+  timeInput?.focus();
+  timeInput?.select();
+});
+
 function shiftMonth(delta: number) {
   const date = new Date(view.year, view.month + delta, 1);
   view = { year: date.getFullYear(), month: date.getMonth() };
-}
-
-function openTimeStep() {
-  // Synchronous so the focus lands inside the tap, which iOS needs to raise the keyboard.
-  flushSync(() => {
-    timeStep = true;
-  });
-  timeInput?.focus();
 }
 
 function pick(epoch: number | null) {
@@ -97,150 +108,152 @@ function pick(epoch: number | null) {
 }
 </script>
 
-{#snippet timeField()}
-  <div class="flex gap-2">
-    <label
-      class="flex-1 min-w-0 flex items-center gap-2 h-8 max-md:h-10 px-2.5 rounded-[10px] bg-surface-muted text-text-secondary focus-within:ring-1 focus-within:ring-accent"
-    >
-      <Clock class="w-4 h-4 shrink-0" aria-hidden="true" />
-      <input
-        bind:this={timeInput}
-        type="text"
-        inputmode="numeric"
-        bind:value={customTime}
-        onkeydown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            pick(customEpoch);
-          }
-        }}
-        aria-label="Time (24-hour)"
-        aria-invalid={typedMinutes === null}
-        placeholder="HH:MM"
-        class="flex-1 min-w-0 bg-transparent outline-none text-sm text-text tabular-nums max-md:text-[16px]"
-      >
-    </label>
+<form
+  class="flex flex-col gap-2 px-3.5 pt-2 pb-3.5"
+  aria-label="Pick date and time"
+  onsubmit={(event) => {
+    event.preventDefault();
+    pick(customEpoch);
+  }}
+>
+  <div class="h-9 max-md:h-[48px] flex items-center gap-1 -mx-1.5">
     <button
       type="button"
+      onclick={onBack}
+      aria-label="Back to suggestions"
+      class={navButton}
+    >
+      <ArrowLeft class="w-[18px] h-[18px]" />
+    </button>
+    <span class="flex-1 text-[13px] font-semibold text-text-secondary">
+      Pick date &amp; time
+    </span>
+  </div>
+  <div class="h-9 max-md:h-[48px] flex items-center gap-1">
+    <span class="flex-1 text-sm font-semibold">
+      {monthLabel(view.year, view.month)}
+    </span>
+    <button
+      type="button"
+      onclick={() => shiftMonth(-1)}
+      disabled={atCurrentMonth}
+      aria-label="Previous month"
+      class={navButton}
+    >
+      <ChevronLeft class="w-[18px] h-[18px]" />
+    </button>
+    <button
+      type="button"
+      onclick={() => shiftMonth(1)}
+      aria-label="Next month"
+      class={navButton}
+    >
+      <ChevronRight class="w-[18px] h-[18px]" />
+    </button>
+  </div>
+
+  <fieldset
+    aria-label={monthLabel(view.year, view.month)}
+    class="flex flex-col gap-1 border-0 p-0 m-0 min-w-0"
+  >
+    <div aria-hidden="true" class="h-6 flex items-center gap-1">
+      {#each WEEKDAY_SHORT as weekday (weekday)}
+        <span
+          class="flex-1 text-center text-xs font-semibold text-text-secondary"
+        >
+          {weekday}
+        </span>
+      {/each}
+    </div>
+    {#each weeks as week (week[0].ymd)}
+      <div class="flex gap-1">
+        {#each week as cell (cell.ymd)}
+          {@const isSelected = cell.ymd === selected}
+          <button
+            type="button"
+            disabled={cell.past}
+            onclick={() => {
+              selected = cell.ymd;
+            }}
+            aria-pressed={isSelected}
+            aria-current={cell.today ? "date" : undefined}
+            aria-label={dayLabel.format(parseYmd(cell.ymd))}
+            class={[
+              "flex-1 min-w-0 h-9 max-md:h-[44px] rounded-full text-sm tabular-nums flex items-center justify-center transition-colors",
+              isSelected
+                ? "bg-accent text-on-accent font-semibold"
+                : cell.past
+                  ? "text-muted cursor-default"
+                  : cell.today
+                    ? "text-accent-strong font-semibold shadow-[inset_0_0_0_1px_var(--color-accent)] hover:bg-surface-hover"
+                    : cell.inMonth
+                      ? "text-text hover:bg-surface-hover"
+                      : "text-text-secondary hover:bg-surface-hover",
+            ]}
+          >
+            {cell.day}
+          </button>
+        {/each}
+      </div>
+    {/each}
+  </fieldset>
+
+  {#if app.snoozeQuickTimes.length > 0}
+    <hr class="h-px border-0 bg-border my-1">
+    <fieldset
+      aria-label="Your usual times"
+      class="flex gap-2 border-0 p-0 m-0 min-w-0"
+    >
+      {#each app.snoozeQuickTimes as quick (quick.clockMinutes)}
+        {@const epoch = quickTimeEpoch(selected, quick.clockMinutes)}
+        <button
+          type="button"
+          disabled={epoch === null || epoch <= app.now}
+          onclick={() => pick(epoch)}
+          class="flex-1 min-w-0 h-9 max-md:h-[48px] rounded-full bg-accent-soft text-accent-strong text-[13px] max-md:text-[15px] font-medium tabular-nums hover:opacity-90 transition-opacity disabled:bg-surface-muted disabled:text-muted"
+        >
+          {formatClockMinutes(quick.clockMinutes)}
+        </button>
+      {/each}
+    </fieldset>
+  {/if}
+
+  <div class="flex items-center gap-2">
+    <label
+      for={timeId}
+      class="text-[13px] font-medium text-text-secondary shrink-0"
+    >
+      Time
+    </label>
+    <input
+      id={timeId}
+      bind:this={timeInput}
+      type="text"
+      inputmode="numeric"
+      bind:value={customTime}
+      aria-describedby={`${timeId}-hint`}
+      aria-invalid={typedMinutes === null}
+      placeholder="HH:mm"
+      class="h-9 max-md:h-[48px] w-0 flex-1 min-w-0 px-3.5 rounded-full border border-border-strong bg-surface text-sm max-md:text-[16px] tabular-nums text-text outline-none focus:border-accent focus:ring-1 focus:ring-accent"
+    >
+    <span id={`${timeId}-hint`} class="sr-only">
+      24-hour, for example 18:45
+    </span>
+    <button
+      type="submit"
       disabled={customEpoch === null}
-      onclick={() => pick(customEpoch)}
-      class="h-8 max-md:h-10 px-4 rounded-[10px] bg-accent text-on-accent text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+      class="h-9 max-md:h-[48px] px-4 shrink-0 rounded-full bg-accent text-on-accent text-sm font-semibold hover:bg-accent-strong transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
     >
       Snooze
     </button>
   </div>
-{/snippet}
-
-{#if timeStep}
-  <div class="flex flex-col gap-3 p-3">
-    <div class="flex items-center gap-1.5">
-      <button
-        type="button"
-        onclick={() => {
-          timeStep = false;
-        }}
-        aria-label="Back"
-        class={navButton}
-      >
-        <ArrowLeft class="w-4 h-4" />
-      </button>
-      <span class="flex-1 text-sm font-semibold">Pick a time</span>
-    </div>
-    {@render timeField()}
-  </div>
-{:else}
-  <div class="flex flex-col gap-3 p-3">
-    <div class="flex items-center gap-1.5">
-      <button
-        type="button"
-        onclick={onBack}
-        aria-label="Back"
-        class={navButton}
-      >
-        <ArrowLeft class="w-4 h-4" />
-      </button>
-      <span class="flex-1 text-sm font-semibold">
-        {monthLabel(view.year, view.month)}
-      </span>
-      <button
-        type="button"
-        onclick={() => shiftMonth(-1)}
-        disabled={atCurrentMonth}
-        aria-label="Previous month"
-        class={navButton}
-      >
-        <ChevronLeft class="w-4 h-4" />
-      </button>
-      <button
-        type="button"
-        onclick={() => shiftMonth(1)}
-        aria-label="Next month"
-        class={navButton}
-      >
-        <ChevronRight class="w-4 h-4" />
-      </button>
-    </div>
-
-    <div class="grid grid-cols-7 gap-0.5 text-center">
-      {#each WEEKDAY_SHORT as weekday (weekday)}
-        <span class="text-[11.5px] font-medium text-text-secondary py-1">
-          {weekday}
-        </span>
-      {/each}
-      {#each grid as cell (cell.ymd)}
-        {@const isSelected = cell.ymd === selected}
-        <button
-          type="button"
-          disabled={cell.past}
-          onclick={() => {
-            selected = cell.ymd;
-          }}
-          aria-pressed={isSelected}
-          aria-label={parseYmd(cell.ymd).toDateString()}
-          class={[
-            "h-[34px] max-md:h-10 rounded-[10px] text-[13px] tabular-nums transition-colors",
-            isSelected
-              ? "bg-accent text-on-accent font-semibold"
-              : cell.past
-                ? "text-muted"
-                : cell.inMonth
-                  ? "text-text hover:bg-surface-hover"
-                  : "text-text-secondary hover:bg-surface-hover",
-            cell.today && !isSelected && "ring-1 ring-inset ring-accent",
-          ]}
-        >
-          {cell.day}
-        </button>
-      {/each}
-    </div>
-
-    {#if app.snoozeQuickTimes.length > 0 || !desktop.current}
-      <div class="flex items-center gap-1.5">
-        {#each app.snoozeQuickTimes as quick (quick.clockMinutes)}
-          {@const epoch = quickTimeEpoch(selected, quick.clockMinutes)}
-          <button
-            type="button"
-            disabled={epoch === null || epoch <= app.now}
-            onclick={() => pick(epoch)}
-            class="flex-1 min-w-0 h-8 max-md:h-10 rounded-full bg-accent-soft text-accent-strong text-[13px] font-medium tabular-nums hover:opacity-90 transition-opacity disabled:bg-surface-muted disabled:text-muted"
-          >
-            {formatClockMinutes(quick.clockMinutes)}
-          </button>
-        {/each}
-        {#if !desktop.current}
-          <button
-            type="button"
-            onclick={openTimeStep}
-            class="shrink-0 h-10 px-2 ml-auto rounded-[10px] text-accent text-[15px] font-medium hover:bg-surface-hover"
-          >
-            Other time
-          </button>
-        {/if}
-      </div>
-    {/if}
-
-    {#if desktop.current}
-      {@render timeField()}
+  <div class="text-xs leading-4 text-text-secondary" aria-live="polite">
+    {#if customEpoch !== null}
+      Back {formatPickedTime(customEpoch)}
+    {:else if typedMinutes === null}
+      Type a 24-hour time, for example 18:45.
+    {:else}
+      That time has passed.
     {/if}
   </div>
-{/if}
+</form>

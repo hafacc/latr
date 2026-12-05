@@ -124,4 +124,28 @@ object Tags {
         val completed = if (after.startsWith(" ")) before + tag + after else "$before$tag $after"
         return completed to before.length + tag.length + 1
     }
+
+    private val notKeyChars = Regex("""[^\p{L}\p{Nd}\p{M}_]+""")
+    private val keyEdges = Regex("""^[-_]+|[-_]+$""")
+
+    /**
+     * The key a tag name (without `#`) matches by: lower case, each run of anything but letters,
+     * digits, marks and `_` as one `-`, `-` and `_` trimmed from each `/`-separated part, empty
+     * parts dropped. `Read-Later` and `read--later` both give `read-later`.
+     */
+    fun key(name: String): String =
+        name.split('/')
+            .map { part -> part.lowercase().replace(notKeyChars, "-").replace(keyEdges, "") }
+            .filter { it.isNotEmpty() }
+            .joinToString("/")
+
+    /** The tags in [text] by [key], in tag order, each with its first spelling (without `#`). */
+    fun spellings(text: String): Map<String, String> {
+        val spellings = LinkedHashMap<String, String>()
+        for (span in parse(maskWebLinks(text))) {
+            val name = text.substring(span.start + 1, span.end)
+            spellings.getOrPut(key(name)) { name }
+        }
+        return spellings
+    }
 }

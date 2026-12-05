@@ -31,6 +31,14 @@ fun Todo.withText(text: String, now: Long, zone: ZoneId = ZoneId.systemDefault()
 fun Todo.undone(current: Todo?, now: Long, zone: ZoneId = ZoneId.systemDefault()): Todo =
     if (current == null || current.text == text || current.text.isBlank()) this else withText(current.text, now, zone)
 
+/** What undoing an action on these todos writes back ([undone]); one [live] no longer finds was deleted since, and stays so. */
+fun List<Todo>.undone(now: Long, live: (String) -> Todo?): List<Todo> =
+    mapNotNull { before -> live(before.id)?.let { before.undone(it, now) } }
+
+/** These todos as [live] has them now, without the ones it no longer finds, nor, unless [withBlank], ones with no text. */
+fun List<Todo>.asNow(withBlank: Boolean, live: (String) -> Todo?): List<Todo> =
+    mapNotNull { live(it.id) }.filter { withBlank || it.text.isNotBlank() }
+
 /**
  * What undo brings back for this saved todo once its text was erased: the text it had when editing
  * began ([startText]), since each keystroke that erased it was saved; as saved when it had none.

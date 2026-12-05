@@ -37,15 +37,6 @@ interface SnoozeStatsDao {
     @Query("SELECT * FROM snooze_tod")
     suspend fun getAllTod(): List<SnoozeTodEntity>
 
-    @Query("SELECT * FROM snooze_picks")
-    suspend fun getAllPicks(): List<SnoozePickEntity>
-
-    @Upsert
-    suspend fun upsertPick(entity: SnoozePickEntity)
-
-    @Query("DELETE FROM snooze_picks WHERE pick = :pick")
-    suspend fun deletePick(pick: String)
-
     @Query("DELETE FROM snooze_picks")
     suspend fun clearPicks()
 
@@ -74,15 +65,11 @@ interface SnoozeStatsDao {
         setDelete: String?,
         todUpserts: List<SnoozeTodEntity>,
         todDelete: String?,
-        pickUpsert: SnoozePickEntity?,
-        pickDelete: String?,
     ) {
         for (set in setUpserts) upsertSet(set)
         setDelete?.let { deleteSet(it) }
         for (slot in todUpserts) upsertTod(slot)
         todDelete?.let { deleteTod(it) }
-        pickUpsert?.let { upsertPick(it) }
-        pickDelete?.let { deletePick(it) }
     }
 
     @Transaction

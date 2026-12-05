@@ -31,6 +31,7 @@ private const val LINK_ANNOTATION = "link"
 /**
  * [text] with its `*bold*` / `_italic_` spans styled, their markers dimmed relative to [baseColor],
  * and its `#tags` in [tagColor] (their chips are drawn by [tagChips]); [tagsOnly] leaves out the spans.
+ * With [firstLine], its first line is semibold, as inbox shows a todo (markers keep the normal weight).
  * Web addresses count as letters to the style and tag rules; with a [linkColor] they are underlined
  * in it and carry where they lead (for [webLinkAt]), else they are plain text, as in the editor.
  */
@@ -40,6 +41,7 @@ fun styledTodoText(
     tagColor: Color,
     tagsOnly: Boolean = false,
     linkColor: Color? = null,
+    firstLine: Boolean = false,
 ): AnnotatedString {
     val links = findWebLinks(text)
     val masked = maskWebLinks(text, links)
@@ -47,10 +49,13 @@ fun styledTodoText(
     val tags = Tags.parse(masked)
     val linkStyle = linkColor?.let { SpanStyle(color = it, textDecoration = TextDecoration.Underline) }
     val shownLinks = if (linkStyle == null) emptyList() else links
-    if (spans.isEmpty() && tags.isEmpty() && shownLinks.isEmpty()) return AnnotatedString(text)
-    val marker = SpanStyle(color = baseColor.copy(alpha = baseColor.alpha * MARKER_ALPHA))
+    val firstLineEnd = if (firstLine) text.indexOf('\n').takeIf { it >= 0 } ?: text.length else 0
+    if (spans.isEmpty() && tags.isEmpty() && shownLinks.isEmpty() && firstLineEnd == 0) return AnnotatedString(text)
+    val dimmed = baseColor.copy(alpha = baseColor.alpha * MARKER_ALPHA)
+    val marker = if (firstLine) SpanStyle(color = dimmed, fontWeight = FontWeight.Normal) else SpanStyle(color = dimmed)
     return buildAnnotatedString {
         append(text)
+        if (firstLineEnd > 0) addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), 0, firstLineEnd)
         for (tag in tags) addStyle(SpanStyle(color = tagColor), tag.start, tag.end)
         for (link in shownLinks) {
             if (linkStyle != null) addStyle(linkStyle, link.start, link.end)
@@ -58,7 +63,7 @@ fun styledTodoText(
         }
         for (span in spans) {
             val style = when (span.style) {
-                InlineStyle.Style.BOLD -> SpanStyle(fontWeight = FontWeight.SemiBold)
+                InlineStyle.Style.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
                 InlineStyle.Style.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
             }
             addStyle(style, span.start, span.end)
@@ -73,15 +78,16 @@ class InlineStyleTransformation(
     private val baseColor: Color,
     private val tagColor: Color,
     private val tagsOnly: Boolean = false,
+    private val firstLine: Boolean = false,
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText =
-        TransformedText(styledTodoText(text.text, baseColor, tagColor, tagsOnly), OffsetMapping.Identity)
+        TransformedText(styledTodoText(text.text, baseColor, tagColor, tagsOnly, firstLine = firstLine), OffsetMapping.Identity)
 
     override fun equals(other: Any?): Boolean =
         other is InlineStyleTransformation && other.baseColor == baseColor &&
-            other.tagColor == tagColor && other.tagsOnly == tagsOnly
+            other.tagColor == tagColor && other.tagsOnly == tagsOnly && other.firstLine == firstLine
 
-    override fun hashCode(): Int = (31 * baseColor.hashCode() + tagColor.hashCode()) * 31 + tagsOnly.hashCode()
+    override fun hashCode(): Int = ((31 * baseColor.hashCode() + tagColor.hashCode()) * 31 + tagsOnly.hashCode()) * 31 + firstLine.hashCode()
 }
 
 /**

@@ -60,7 +60,7 @@ describe("groupForFilter — ACTIVE", () => {
     );
     const labels = byLabel(buckets);
     expect(labels.Today).toEqual(["today"]);
-    expect(labels.Earlier).toEqual(["ancient"]);
+    expect(labels.March).toEqual(["ancient"]);
   });
 
   test("pinned rows form a top bucket and are excluded from date buckets", () => {
@@ -77,7 +77,7 @@ describe("groupForFilter — ACTIVE", () => {
     const labels = byLabel(buckets);
     expect(labels.Today).toEqual(["plain"]);
     // The pinned row is not duplicated into the date buckets.
-    expect(labels.Earlier).toBeUndefined();
+    expect(labels.March).toBeUndefined();
   });
 
   test("no Pinned bucket when nothing is pinned", () => {
@@ -104,7 +104,7 @@ describe("groupForFilter — DONE / ALL", () => {
     );
     const labels = byLabel(buckets);
     expect(labels.Today).toEqual(["today"]);
-    expect(labels.Earlier).toEqual(["pin-old"]);
+    expect(labels.March).toEqual(["pin-old"]);
     expect(buckets.some((b) => b.label === "Pinned")).toBe(false);
   });
 });
@@ -112,7 +112,7 @@ describe("groupForFilter — DONE / ALL", () => {
 describe("groupForFilter — SNOOZED", () => {
   const now = new Date(2026, 3, 15, 12, 0, 0).getTime();
 
-  test("buckets by local-day threshold of snoozeUntil", () => {
+  test("buckets by future section of snoozeUntil", () => {
     const buckets = groupForFilter(
       [
         todo({ id: "later-today", snoozeUntil: epochToIso(now + 4 * HOUR) }),
@@ -124,9 +124,9 @@ describe("groupForFilter — SNOOZED", () => {
       now,
     );
     const labels = byLabel(buckets);
-    expect(labels["Later today"]).toEqual(["later-today"]);
+    expect(labels.Today).toEqual(["later-today"]);
     expect(labels.Tomorrow).toEqual(["tomorrow"]);
-    expect(labels["This week"]).toEqual(["thisweek"]);
-    expect(labels.Later).toEqual(["far"]);
+    expect(labels["This Saturday"]).toEqual(["thisweek"]);
+    expect(labels.May).toEqual(["far"]);
   });
 });

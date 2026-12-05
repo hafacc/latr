@@ -4,13 +4,15 @@ import type { SnoozeSource } from "../utils/snooze-suggest";
 import SnoozeMenu from "./snooze-menu.svelte";
 
 let {
-  repeat,
+  repeat = null,
   onPick,
   onRepeat,
   onClose,
 }: {
-  repeat: Repeat | null;
-  onRepeat: (draft: RepeatDraft) => void;
+  /** the todo's repeat rule */
+  repeat?: Repeat | null;
+  /** set the todo's repeat rule; without it the menu offers no Repeat row */
+  onRepeat?: (draft: RepeatDraft) => void;
   onPick: (
     epochMillis: number,
     source: SnoozeSource,
@@ -55,18 +57,20 @@ $effect(() => {
 });
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events: the handlers only keep clicks and keys from reaching the row behind -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions: the handlers only keep clicks and keys from reaching the row behind -->
+<!-- biome-ignore lint/a11y/useSemanticElements: a floating panel, not a form section -->
 <div
   bind:this={root}
+  data-popover
   class={[
     "absolute z-30 right-0 w-80 rounded-[14px] bg-surface-raised shadow-pop animate-rise",
     above ? "bottom-full mb-2" : "top-full mt-2",
   ]}
   onclick={(e) => e.stopPropagation()}
   onkeydown={(e) => e.stopPropagation()}
-  role="menu"
+  role="group"
   tabindex="-1"
-  aria-label="Snooze until"
+  aria-label="Snooze"
 >
   <SnoozeMenu {repeat} {onPick} {onRepeat} />
 </div>

@@ -1,26 +1,41 @@
 <script lang="ts">
 import { EditorView } from "@codemirror/view";
-import { onMount } from "svelte";
+import X from "@lucide/svelte/icons/x";
+import { flushSync, untrack } from "svelte";
+import { browser } from "$app/env";
 import { resolve } from "$app/paths";
-import BottomDock from "../lib/components/bottom-dock.svelte";
-import ComposeRow from "../lib/components/compose-row.svelte";
-import { FILTER_META } from "../lib/components/filters";
+import ClearAllButton from "../lib/components/clear-all-button.svelte";
+import CornerButton from "../lib/components/corner-button.svelte";
+import { VIEW_META } from "../lib/components/filters";
 import ListHeader from "../lib/components/list-header.svelte";
 import ListSkeleton from "../lib/components/list-skeleton.svelte";
-import MobileAppBar from "../lib/components/mobile-app-bar.svelte";
+import MoreSheet from "../lib/components/more-sheet.svelte";
 import PageHead from "../lib/components/page-head.svelte";
+import PhoneTabBar from "../lib/components/phone-tab-bar.svelte";
+import SearchField from "../lib/components/search-field.svelte";
 import Sidebar from "../lib/components/sidebar.svelte";
+import SyncPill from "../lib/components/sync-pill.svelte";
+import TagBar from "../lib/components/tag-bar.svelte";
 import TodoList from "../lib/components/todo-list.svelte";
 import UndoSnackbar from "../lib/components/undo-snackbar.svelte";
 import { getAppState } from "../lib/utils/app-state.svelte";
 import { AuthState, setAuthState } from "../lib/utils/auth.svelte";
 import {
+  type ScrollInput,
+  scrolledTo,
+  USER_SCROLL_EVENTS,
+  UserScrolls,
+} from "../lib/utils/button-tuck";
+import {
+  dialogOpen,
   hasModifier,
   isCommandChord,
   isEditableTarget,
 } from "../lib/utils/keyboard";
+import { desktop } from "../lib/utils/media.svelte";
+import { screenKeyboard } from "../lib/utils/screen-keyboard.svelte";
 import { HOME_META, SITE_DESCRIPTION, SITE_JSON_LD } from "../lib/utils/site";
-import { matchesFilter, rankBySearch } from "../lib/utils/todo";
+import { matchesFilter } from "../lib/utils/todo";
 
 const SIDEBAR_COLLAPSED_KEY = "latr:sidebar:v1";
 
@@ -39,44 +54,59 @@ const SHORTCUTS: Record<string, string[]> = {
 const app = getAppState();
 setAuthState(new AuthState(app.holder));
 
-let collapsed = $state(false);
-let searching = $state(false);
-let compose: ComposeRow;
+// The root element's class does the folding; this follows it for the button's name.
+let collapsed = $state(
+  browser && document.documentElement.classList.contains("sidebar-collapsed"),
+);
+let moreOpen = $state(false);
+// The phone's search field, open at the bottom in the bar's place.
+let phoneSearching = $state(false);
 let listHeader: ListHeader;
+// Whether the page has scrolled under the desktop header.
+let scrolled = $state(false);
+// The phone's New todo button steps aside while the user scrolls the list down.
+let buttonHidden = $state(false);
+let lastScrollY = 0;
+const userScrolls = new UserScrolls();
 
+const view = $derived(app.filter);
 const counts = $derived({
   ACTIVE: app.todos.filter((t) => matchesFilter(t, "ACTIVE", app.now)).length,
   SNOOZED: app.todos.filter((t) => matchesFilter(t, "SNOOZED", app.now)).length,
-});
-const visibleCount = $derived.by(() => {
-  const filtered = app.todos.filter((t) =>
-    matchesFilter(t, app.filter, app.now),
-  );
-  return app.search.trim().length > 0
-    ? rankBySearch(filtered, app.search).length
-    : filtered.length;
 });
 const clearAll = $derived(
   app.filter === "DONE" && app.todos.some((t) => t.state === "DONE")
     ? app.clearAllDone
     : null,
 );
-const title = $derived(FILTER_META[app.filter].label);
-
-onMount(() => {
-  if (localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1") collapsed = true;
-});
+const searchOpen = $derived(phoneSearching || app.search.length > 0);
+const title = $derived(
+  !desktop.current && searchOpen ? "Search" : VIEW_META[view].label,
+);
+const buttonShown = $derived(!searchOpen);
 
 function toggleCollapsed() {
-  collapsed = !collapsed;
-  localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
+  collapsed = document.documentElement.classList.toggle("sidebar-collapsed");
+  try {
+    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
+  } catch {
+    // Blocked storage folds it for this visit only.
+  }
 }
 
 function onSearchKey(e: KeyboardEvent) {
   if (e.key !== "/" || hasModifier(e)) return;
   if (isEditableTarget(e.target)) return;
   e.preventDefault();
-  listHeader.focusSearch();
+  if (desktop.current) listHeader.focusSearch();
+  else phoneSearching = true;
+}
+
+function onNewTodoKey(e: KeyboardEvent) {
+  if (e.key !== "n" || hasModifier(e)) return;
+  if (isEditableTarget(e.target)) return;
+  e.preventDefault();
+  newTodo();
 }
 
 function onArrowKey(e: KeyboardEvent) {
@@ -89,10 +119,11 @@ function onArrowKey(e: KeyboardEvent) {
   );
   if (rows.length === 0) return;
 
-  // Not inside a todo row: wake from compose/search into the first/last
+  // Not inside a todo row: wake from search into the first/last
   // row if the current target isn't something that owns arrow keys.
   if (!row) {
-    if (isEditableTarget(target)) return;
+    if (isEditableTarget(target) || document.querySelector("[data-popover]"))
+      return;
     const pick = e.key === "ArrowDown" ? rows[0] : rows[rows.length - 1];
     const id = pick.getAttribute("data-todo-id");
     if (id) app.setFocus(id);
@@ -166,22 +197,75 @@ function onUndoKey(e: KeyboardEvent) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (dialogOpen()) return;
   onSearchKey(e);
+  onNewTodoKey(e);
 }
 
 function onCaptureKey(e: KeyboardEvent) {
+  if (dialogOpen()) return;
   onShortcutKey(e);
   onUndoKey(e);
   onArrowKey(e);
 }
 
-function composeNew() {
-  app.setFilter("ACTIVE");
-  app.setSearch("");
-  searching = false;
+function newTodo() {
+  phoneSearching = false;
+  app.newTodo();
+  // Its editor mounts and takes focus inside the tap, or iOS won't raise the keyboard.
+  flushSync();
   window.scrollTo({ top: 0 });
-  compose.focus();
 }
+
+function closePhoneSearch() {
+  app.setSearch("");
+  phoneSearching = false;
+}
+
+function onScroll() {
+  const y = window.scrollY;
+  scrolled = y > 4;
+  const tuck = scrolledTo(
+    { hidden: buttonHidden, lastY: lastScrollY },
+    y,
+    userScrolls.byUser(performance.now()),
+  );
+  buttonHidden = tuck.hidden;
+  lastScrollY = tuck.lastY;
+}
+
+function showButton() {
+  buttonHidden = false;
+  lastScrollY = window.scrollY;
+}
+
+// The button shows again on another list, and on coming back to the app.
+$effect(() => {
+  void app.filter;
+  untrack(showButton);
+});
+
+$effect(() => {
+  const noteInput = (event: Event) => {
+    userScrolls.note(event as ScrollInput, performance.now());
+  };
+  const release = () => userScrolls.release();
+  const onVisible = () => {
+    if (document.visibilityState === "visible") showButton();
+  };
+  for (const name of USER_SCROLL_EVENTS) {
+    window.addEventListener(name, noteInput, { capture: true, passive: true });
+  }
+  window.addEventListener("blur", release);
+  document.addEventListener("visibilitychange", onVisible);
+  return () => {
+    for (const name of USER_SCROLL_EVENTS) {
+      window.removeEventListener(name, noteInput, { capture: true });
+    }
+    window.removeEventListener("blur", release);
+    document.removeEventListener("visibilitychange", onVisible);
+  };
+});
 </script>
 
 <PageHead meta={HOME_META} />
@@ -207,49 +291,55 @@ function composeNew() {
 </noscript>
 
 <!-- Capture phase so the shortcuts run before descendant listeners and before the browser's default action. -->
-<svelte:window onkeydown={onKey} onkeydowncapture={onCaptureKey} />
+<svelte:window
+  onkeydown={onKey}
+  onkeydowncapture={onCaptureKey}
+  onscroll={onScroll}
+/>
 
 <div class="min-h-dvh">
   <Sidebar
-    filter={app.filter}
+    filter={view}
     onFilter={app.setFilter}
+    onNewTodo={newTodo}
     {counts}
     {collapsed}
     onToggleCollapsed={toggleCollapsed}
   />
   <main
-    style:--sidebar-reserved={collapsed ? "3.5rem" : "15rem"}
-    class="flex flex-col min-h-dvh min-w-0 md:pl-[var(--sidebar-reserved)] transition-[padding-left] duration-200 ease-out"
+    class="relative flex flex-col min-h-dvh min-w-0 md:pl-[var(--sidebar-reserved)] transition-[padding-left] duration-200 ease-out"
   >
-    <MobileAppBar
-      {title}
-      count={visibleCount}
+    <!-- The status bar's strip, so the list never runs under the clock. -->
+    <div
+      aria-hidden="true"
+      class="md:hidden fixed z-[11] inset-x-0 top-0 h-[env(safe-area-inset-top)] bg-bg"
+    ></div>
+    <header
+      class="md:hidden shrink-0 pt-[env(safe-area-inset-top)] pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))]"
+    >
+      <div class="min-h-[4.25rem] pt-5 pb-1 pl-1 flex items-center gap-2">
+        <h1
+          class="flex-1 min-w-0 truncate text-[30px] leading-10 font-bold tracking-[-0.02em]"
+        >
+          {title}
+        </h1>
+        <SyncPill />
+        {#if clearAll && !searchOpen}
+          <ClearAllButton onClick={clearAll} />
+        {/if}
+      </div>
+    </header>
+    <ListHeader
+      bind:this={listHeader}
       search={app.search}
       onSearch={app.setSearch}
-      {searching}
-      onSearching={(value) => {
-        searching = value;
-      }}
       onClearAll={clearAll}
+      {scrolled}
     />
     <div
-      class="flex-1 w-full max-w-[680px] mx-auto max-md:pl-[max(0.5rem,env(safe-area-inset-left))] max-md:pr-[max(0.5rem,env(safe-area-inset-right))] md:box-content md:px-12 pb-40 md:pb-32"
+      class="flex-1 pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] md:px-12 pt-2 md:pt-4 pb-[calc(14rem+env(safe-area-inset-bottom))] md:pb-32"
     >
-      <ListHeader
-        bind:this={listHeader}
-        {title}
-        count={visibleCount}
-        search={app.search}
-        onSearch={app.setSearch}
-        onClearAll={clearAll}
-      />
-      <div class="space-y-5 pt-1 md:pt-2">
-        <ComposeRow
-          bind:this={compose}
-          onCreated={() => {
-            searching = false;
-          }}
-        />
+      <div class="w-full max-w-[760px] mx-auto">
         {#if app.hydrated}
           <TodoList />
         {:else}
@@ -257,11 +347,61 @@ function composeNew() {
         {/if}
       </div>
     </div>
-    <UndoSnackbar />
-    <BottomDock
-      filter={app.filter}
-      onFilter={app.setFilter}
-      onCompose={composeNew}
-    />
+    {#if searchOpen && !desktop.current}
+      <!-- Directly above the on-screen keyboard, which iOS lays over the page. -->
+      <div
+        style:bottom={screenKeyboard.inset > 0
+          ? `${screenKeyboard.inset}px`
+          : undefined}
+        class="md:hidden fixed z-[13] inset-x-0 bottom-0 pt-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] flex items-center gap-2 bg-linear-to-t from-bg from-55% to-transparent pointer-events-none [&>*]:pointer-events-auto"
+      >
+        <div
+          class="flex-1 min-w-0 h-[60px] px-[9px] flex items-center rounded-full bg-surface-raised shadow-pop"
+        >
+          <SearchField
+            value={app.search}
+            onSearch={app.setSearch}
+            onLeave={closePhoneSearch}
+            attach={(node) => {
+              if (phoneSearching) node.focus();
+            }}
+            plain
+            class="flex-1 min-w-0"
+          />
+        </div>
+        <button
+          type="button"
+          aria-label="Close search"
+          onclick={closePhoneSearch}
+          class="w-[60px] h-[60px] shrink-0 flex items-center justify-center rounded-full bg-surface-raised text-text shadow-pop active:bg-surface-hover"
+        >
+          <X class="w-[22px] h-[22px]" aria-hidden="true" />
+        </button>
+      </div>
+    {:else}
+      <PhoneTabBar
+        {moreOpen}
+        onMore={() => {
+          moreOpen = true;
+        }}
+        onSearch={() => {
+          phoneSearching = true;
+        }}
+      />
+    {/if}
+    <TagBar />
+    {#if buttonShown}
+      <CornerButton hidden={buttonHidden} onTap={newTodo} />
+    {/if}
   </main>
 </div>
+<UndoSnackbar
+  besideButton={buttonShown && !buttonHidden && !screenKeyboard.typing}
+/>
+{#if moreOpen && !desktop.current}
+  <MoreSheet
+    onClose={() => {
+      moreOpen = false;
+    }}
+  />
+{/if}

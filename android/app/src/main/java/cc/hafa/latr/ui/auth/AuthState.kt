@@ -14,12 +14,6 @@ sealed interface AuthState {
     ) : AuthState
 }
 
-val AuthState.isSignedIn: Boolean
-    get() = this is AuthState.SignedIn
-
-val AuthState.photoUrl: String?
-    get() = (this as? AuthState.SignedIn)?.photoUrl
-
 @Composable
 fun rememberAuthState(authManager: AuthManager?): AuthState {
     if (authManager == null) return remember { AuthState.SignedOut }

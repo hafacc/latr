@@ -33,15 +33,15 @@ class TodoFilterTest {
 
     private fun iso(epoch: Long): String = LocalDateTimeUtil.fromEpochMillis(epoch)
 
-    private fun List<Todo>.sorted(filter: StatusFilter, query: String = "") =
+    private fun List<Todo>.sorted(filter: StatusFilter?, query: String = "") =
         filterAndSort(filter, query, now).map { it.id }
 
     @Test
-    fun `ALL returns every todo in modifiedAt-desc order`() {
+    fun `search (no filter) returns every todo in modifiedAt-desc order`() {
         val a = todo(id = "a", state = TodoState.ACTIVE, modifiedAt = 100)
         val b = todo(id = "b", state = TodoState.DONE, modifiedAt = 300)
         val c = todo(id = "c", modifiedAt = 200, snoozeUntil = iso(now + 5_000))
-        assertEquals(listOf("b", "c", "a"), listOf(a, b, c).sorted(StatusFilter.ALL))
+        assertEquals(listOf("b", "c", "a"), listOf(a, b, c).sorted(null))
     }
 
     @Test
@@ -129,7 +129,7 @@ class TodoFilterTest {
     }
 
     @Test
-    fun `DONE and ALL ignore pinned`() {
+    fun `DONE and search ignore pinned`() {
         val pinnedOld = todo(id = "pinned", state = TodoState.DONE, modifiedAt = 100, pinned = true)
         val fresh = todo(id = "fresh", state = TodoState.DONE, modifiedAt = 300)
         assertEquals(
@@ -138,7 +138,7 @@ class TodoFilterTest {
         )
         assertEquals(
             listOf("fresh", "pinned"),
-            listOf(pinnedOld, fresh).sorted(StatusFilter.ALL),
+            listOf(pinnedOld, fresh).sorted(null),
         )
     }
 
@@ -227,7 +227,7 @@ class TodoFilterTest {
         val bottom = todo(id = "bottom", modifiedAt = 100)
         val moved = todo(id = "moved", modifiedAt = 900, position = Position.timeKey(200) + "movedz")
         assertEquals(listOf("top", "moved", "bottom"), listOf(moved, bottom, top).sorted(StatusFilter.ACTIVE))
-        assertEquals(listOf("top", "moved", "bottom"), listOf(moved, bottom, top).sorted(StatusFilter.ALL))
+        assertEquals(listOf("top", "moved", "bottom"), listOf(moved, bottom, top).sorted(null))
     }
 
     @Test
@@ -235,7 +235,7 @@ class TodoFilterTest {
         val woke = todo(id = "woke", snoozeUntil = iso(5_000L), position = Position.timeKey(10) + "wokez")
         val plain = todo(id = "plain", modifiedAt = 1_000L)
         assertEquals(listOf("woke", "plain"), listOf(plain, woke).sorted(StatusFilter.ACTIVE))
-        assertEquals(listOf("plain", "woke"), listOf(plain, woke).sorted(StatusFilter.ALL))
+        assertEquals(listOf("plain", "woke"), listOf(plain, woke).sorted(null))
     }
 
     @Test

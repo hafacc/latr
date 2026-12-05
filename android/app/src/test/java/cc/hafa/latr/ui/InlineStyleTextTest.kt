@@ -26,11 +26,25 @@ class InlineStyleTextTest {
         val marker = SpanStyle(color = base.copy(alpha = 0.45f))
         assertEquals(
             listOf(
-                Triple(SpanStyle(fontWeight = FontWeight.SemiBold), 4, 10),
+                Triple(SpanStyle(fontWeight = FontWeight.Bold), 4, 10),
                 Triple(marker, 4, 5),
                 Triple(marker, 9, 10),
             ),
             styles("buy *milk* now"),
+        )
+    }
+
+    @Test
+    fun `the first line is semibold and its markers keep the normal weight`() {
+        val marker = SpanStyle(color = base.copy(alpha = 0.45f), fontWeight = FontWeight.Normal)
+        assertEquals(
+            listOf(
+                Triple(SpanStyle(fontWeight = FontWeight.SemiBold), 0, 7),
+                Triple(SpanStyle(fontWeight = FontWeight.Bold), 0, 3),
+                Triple(marker, 0, 1),
+                Triple(marker, 2, 3),
+            ),
+            styledTodoText("*a* buy\nmore", base, tag, firstLine = true).spanStyles.map { Triple(it.item, it.start, it.end) },
         )
     }
 

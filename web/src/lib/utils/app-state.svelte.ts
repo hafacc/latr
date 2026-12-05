@@ -1,5 +1,6 @@
 import { createContext } from "svelte";
 import type { TagOffer } from "../components/text-editor";
+import { positionAbove } from "./position";
 import type { RepeatDraft } from "./repeat";
 import type { DevicePartition, SnoozeSource } from "./snooze-suggest";
 import {
@@ -19,11 +20,12 @@ import {
 import { TodoStoreHolder } from "./store-holder";
 import { countTags } from "./tags";
 import {
+  activeKey,
   epochToIso,
-  type Filter,
   isoToEpoch,
   newTodo,
   type Todo,
+  type View,
   withDone,
   withPinToggled,
   withReactivated,
@@ -42,7 +44,20 @@ export class AppState {
   hydrated = $state(false);
   // Nothing writes to a todo when its snooze lapses, so this has to advance itself.
   now = $state(Date.now());
-  todos = $state.raw<Todo[]>([]);
+  #stored = $state.raw<Todo[]>([]);
+  /** A new todo not saved yet, shown at the top of Active: saved once it has text, gone if left empty. */
+  fresh = $state.raw<Todo | null>(null);
+  /** Every todo the lists show: the saved ones, and a new one not saved yet. */
+  readonly todos = $derived.by(() => {
+    const fresh = this.fresh;
+    return fresh && !this.#stored.some((todo) => todo.id === fresh.id)
+      ? [fresh, ...this.#stored]
+      : this.#stored;
+  });
+  /** The tag key of the bundle open in Active, if any; one is open at a time. */
+  openBundle = $state<string | null>(null);
+  /** Whether the open bundle shows all its todos, not just its first few. */
+  bundleShowsAll = $state(false);
   syncing = $state(false);
   // The bar above a phone's keyboard shows these while a tag is typed.
   tagOffer = $state.raw<TagOffer | null>(null);
@@ -55,6 +70,8 @@ export class AppState {
   readonly tagCounts = $derived(countTags(this.todos.map((todo) => todo.text)));
   snoozePickLog = $state(false);
   #ui = $state.raw<UiState>(initialUi);
+  // The todo New todo (or Enter in such a todo) started, while that edit lasts: Enter in it starts the next.
+  #composing: string | null = null;
   // The todo being edited and its text as editing began.
   #editStart: EditStart | null = null;
   // Todos whose editor holds blank text, which is never saved; ending the edit deletes them.
@@ -74,7 +91,7 @@ export class AppState {
 
     $effect(() => {
       const readTodos = () => {
-        this.todos = holder.getStore().getTodos();
+        this.#stored = holder.getStore().getTodos();
         this.syncing = holder.getStore().isSyncing();
       };
       const readStats = () => {
@@ -123,7 +140,7 @@ export class AppState {
     });
   }
 
-  get filter(): Filter {
+  get filter(): View {
     return this.#ui.filter;
   }
   get search(): string {
@@ -153,9 +170,17 @@ export class AppState {
    */
   #focusMoved(previous: string | null, next: string | null): void {
     const start = this.#editStart;
+    if (next !== this.#composing) this.#composing = null;
+    // A new edit starts from the saved text.
+    if (next !== null) this.#blankDrafts.delete(next);
     this.#editStart =
       next === null ? null : { id: next, text: this.#find(next)?.text ?? null };
     if (previous === null) return;
+    // A new todo left empty just goes, never saved.
+    if (this.fresh?.id === previous && this.#find(previous) === undefined) {
+      this.fresh = null;
+      return;
+    }
     // Its blank text was never saved, so it ends as a delete, as it stands.
     if (this.#blankDrafts.has(previous)) {
       this.#deleteBlank(previous, start);
@@ -166,6 +191,21 @@ export class AppState {
     const startText = start?.id === previous ? start.text : null;
     const ended = todoEditEnded(current, startText, Date.now());
     if (ended !== current) void this.holder.getStore().update(ended);
+  }
+
+  #findAll(ids: readonly string[]): Todo[] {
+    return ids
+      .map((id) => this.#find(id))
+      .filter((todo): todo is Todo => todo !== undefined);
+  }
+
+  /** Ends any edit before acting on `ids`, then finds them; a todo whose edit ended blank is deleted by that, so it is left out. */
+  #settled(ids: readonly string[]): Todo[] {
+    const focusId = this.focusId;
+    const erased =
+      focusId !== null && this.#blankDrafts.has(focusId) ? focusId : null;
+    this.#dispatch({ type: "setFocus", id: null });
+    return this.#findAll(ids.filter((id) => id !== erased));
   }
 
   #find(id: string): Todo | undefined {
@@ -183,16 +223,58 @@ export class AppState {
     this.holder.snoozeStats.setPickLog(enabled);
   };
 
-  create = (text = ""): Todo => {
-    const todo = { ...newTodo(), text };
-    void this.holder.getStore().insert(todo);
-    this.#dispatch({ type: "setFocus", id: todo.id });
+  /**
+   * A new todo at the top of Active (Active shown, search cleared, any bundle closed), open to edit;
+   * saved once it has text, gone if left empty. Enter in it starts the next ({@link newTodoAbove}).
+   * `options` place it elsewhere, as that does.
+   */
+  newTodo = (options: { id?: string; position?: string | null } = {}): void => {
+    // Older undos go first, so one from the edit this ends stays.
     this.#dispatch({ type: "clearUndo" });
-    return todo;
+    this.#dispatch({ type: "setFilter", filter: "ACTIVE" });
+    this.#dispatch({ type: "setFocus", id: null });
+    this.#dispatch({ type: "setSearch", search: "" });
+    this.openBundle = null;
+    const todo: Todo = {
+      ...newTodo(),
+      ...(options.id ? { id: options.id } : {}),
+      position: options.position ?? null,
+    };
+    this.fresh = todo;
+    this.caretHint = null;
+    this.#composing = todo.id;
+    this.#dispatch({ type: "setFocus", id: todo.id });
   };
 
-  /** Saves typed text, unless it is blank; the row keeps its place until the edit ends. */
+  /** Whether Enter in the todo `id`, once it has text, starts the next one above it: one New todo started, or Enter in such a todo, still in that edit. */
+  startsTodoAbove = (id: string): boolean => this.#composing === id;
+
+  /** Enter in a todo with text: its edit ends, and a new todo opens just above where it lands. False when it can't. */
+  newTodoAbove = (id: string): boolean => {
+    if (!this.startsTodoAbove(id)) return false;
+    this.#dispatch({ type: "setFocus", id: null });
+    const todo = this.#find(id);
+    if (!todo) return false;
+    const newId = crypto.randomUUID();
+    this.newTodo({
+      id: newId,
+      position: positionAbove(activeKey(todo), newId),
+    });
+    return true;
+  };
+
+  /** Saves typed text, unless it is blank; the row keeps its place until the edit ends. A new todo is saved once it has text. */
   edit = (id: string, text: string): void => {
+    const fresh = this.fresh;
+    if (fresh?.id === id && this.#find(id) === undefined) {
+      if (text.trim() === "") {
+        this.fresh = { ...fresh, text };
+      } else {
+        this.fresh = null;
+        void this.holder.getStore().insert({ ...fresh, text });
+      }
+      return;
+    }
     if (text.trim() === "") this.#blankDrafts.add(id);
     else this.#blankDrafts.delete(id);
     const existing = this.#find(id);
@@ -201,36 +283,43 @@ export class AppState {
   };
 
   markDone = (id: string): void => {
-    const existing = this.#find(id);
-    if (!existing) return;
-    const { done, spawned } = withDone(
-      existing,
-      Date.now(),
-      crypto.randomUUID(),
-    );
+    this.completeAll([id]);
+  };
+
+  /** Marks these todos done (those not done yet), with one undo; repeating ones make their next copies. */
+  completeAll = (ids: readonly string[]): void => {
+    const before = this.#settled(ids).filter((todo) => todo.state !== "DONE");
+    if (before.length === 0) return;
+    const now = Date.now();
+    const done: Todo[] = [];
+    const spawned: Todo[] = [];
+    for (const todo of before) {
+      const result = withDone(todo, now, crypto.randomUUID());
+      done.push(result.done);
+      if (result.spawned) spawned.push(result.spawned);
+    }
     const store = this.holder.getStore();
-    if (spawned) void store.apply([done, spawned], []);
-    else void store.update(done);
-    this.#dispatch({ type: "setFocus", id: null });
+    if (done.length === 1 && spawned.length === 0) void store.update(done[0]);
+    else void store.apply([...done, ...spawned], []);
     this.#dispatch({
       type: "setUndo",
       entry: {
         kind: "complete",
-        todos: [existing],
-        ...(spawned ? { spawned } : {}),
+        todos: before,
+        ...(spawned.length > 0 ? { spawned } : {}),
       },
     });
   };
 
   // Clears snoozeUntil too — it's the only marker, so a lingering one re-snoozes the row.
   reactivate = (id: string): void => {
-    const existing = this.#find(id);
+    const [existing] = this.#settled([id]);
     if (!existing) return;
     void this.holder.getStore().update(withReactivated(existing, Date.now()));
   };
 
   setRepeat = (id: string, draft: RepeatDraft): void => {
-    const existing = this.#find(id);
+    const [existing] = this.#settled([id]);
     if (!existing) return;
     void this.holder.getStore().update(withRepeat(existing, draft, Date.now()));
   };
@@ -241,66 +330,71 @@ export class AppState {
     epoch: number,
     source: SnoozeSource,
     pickedKey?: string,
+  ): boolean => this.snoozeAll([id], epoch, source, pickedKey);
+
+  /** Snoozes these todos until `epoch`, as one pick the menu learns from, with one undo; false (nothing written) once `epoch` has passed. */
+  snoozeAll = (
+    ids: readonly string[],
+    epoch: number,
+    source: SnoozeSource,
+    pickedKey?: string,
   ): boolean => {
-    const existing = this.#find(id);
-    if (!existing) return false;
     // Rows are computed against a `now` that can lag; refresh it so the stale row re-resolves.
     if (epoch <= Date.now()) {
       this.refreshNow();
       return false;
     }
+    const before = this.#settled(ids);
+    if (before.length === 0) return false;
     const deepRows = this.#deepRows;
-    void this.holder.getStore().update({
-      ...existing,
+    const now = Date.now();
+    const snoozed = before.map((todo) => ({
+      ...todo,
       snoozeUntil: epochToIso(epoch),
       position: null,
-      modifiedAt: Date.now(),
-    });
+      modifiedAt: now,
+    }));
+    const store = this.holder.getStore();
+    if (snoozed.length === 1) void store.update(snoozed[0]);
+    else void store.apply(snoozed, []);
     const snoozeUndo = this.holder.snoozeStats.commit(
-      Date.now(),
+      now,
       epoch,
       source,
       pickedKey ?? null,
       pickLogKey(deepRows, epoch),
     );
-    // Buffer the pre-snooze snapshot so undo restores its prior sort position.
+    // Buffer the pre-snooze snapshots so undo restores their prior sort positions.
     this.#dispatch({
       type: "setUndo",
-      entry: { kind: "snooze", todos: [existing], snoozeUndo },
+      entry: { kind: "snooze", todos: before, snoozeUndo },
     });
     return true;
   };
 
+  /** Pins every one of these todos not pinned yet, with one undo. */
+  pinAll = (ids: readonly string[]): void => {
+    const before = this.#settled(ids).filter((todo) => !todo.pinned);
+    if (before.length === 0) return;
+    const now = Date.now();
+    const changed = before.map((todo) => withPinToggled(todo, now));
+    void this.holder.getStore().apply(changed, []);
+    this.#dispatch({
+      type: "setUndo",
+      entry: { kind: "pin", todos: before },
+    });
+  };
+
   togglePinned = (id: string): void => {
-    const existing = this.#find(id);
+    const [existing] = this.#settled([id]);
     if (!existing) return;
     void this.holder.getStore().update(withPinToggled(existing, Date.now()));
   };
 
-  /** Saves a row as [planMove] left it. */
-  move = (moved: Todo): void => {
-    const existing = this.#find(moved.id);
-    if (!existing) return;
-    void this.holder.getStore().update(moved);
-    this.#dispatch({ type: "setFocus", id: null });
-    this.#dispatch({
-      type: "setUndo",
-      entry: { kind: "move", todos: [existing] },
-    });
-  };
-
-  remove = (id: string): void => {
-    const existing = this.#find(id);
-    if (!existing) return;
-    void this.holder.getStore().delete(existing);
-    this.#dispatch({ type: "setFocus", id: null });
-  };
-
   removeUndoable = (id: string): void => {
-    const existing = this.#find(id);
+    const [existing] = this.#settled([id]);
     if (!existing) return;
     void this.holder.getStore().delete(existing);
-    this.#dispatch({ type: "setFocus", id: null });
     this.#dispatch({
       type: "setUndo",
       entry: { kind: "delete", todos: [existing] },
@@ -308,15 +402,12 @@ export class AppState {
   };
 
   clearAllDone = (): void => {
-    void (async () => {
-      const cleared = await this.holder.getStore().clearAllDone();
-      if (cleared.length > 0) {
-        this.#dispatch({
-          type: "setUndo",
-          entry: { kind: "delete", todos: cleared },
-        });
-      }
-    })();
+    const cleared = this.holder.getStore().clearAllDone();
+    if (cleared.length === 0) return;
+    this.#dispatch({
+      type: "setUndo",
+      entry: { kind: "delete", todos: cleared },
+    });
   };
 
   undo = (): void => {
@@ -324,7 +415,7 @@ export class AppState {
     if (!entry || entry.todos.length === 0) return;
     const store = this.holder.getStore();
     const now = Date.now();
-    const writes = undoWrites(entry);
+    const writes = undoWrites(entry, (id) => this.#find(id) !== undefined);
     const { remove, restore } = writes;
     // Text typed since the action stays.
     const put = writes.put.map((prior) =>
@@ -339,12 +430,20 @@ export class AppState {
     this.#dispatch({ type: "clearUndo" });
   };
 
-  setFilter = (filter: Filter): void => {
+  setFilter = (filter: View): void => {
+    if (filter !== this.filter) this.openBundle = null;
     this.#dispatch({ type: "setFilter", filter });
   };
 
   setSearch = (search: string): void => {
+    if (search.trim() !== "") this.openBundle = null;
     this.#dispatch({ type: "setSearch", search });
+  };
+
+  /** Opens the bundle of tag `key` in place (closing any other), or closes the open one with null. */
+  setOpenBundle = (key: string | null): void => {
+    if (key !== this.openBundle) this.bundleShowsAll = false;
+    this.openBundle = key;
   };
 
   setFocus = (id: string | null): void => {
@@ -361,6 +460,13 @@ export class AppState {
     this.caretHint = { id, x, edge };
   };
 
+  /** Ends the edit of `id` if its text is erased, which deletes it with undo; returns whether it did. */
+  endErasedEdit = (id: string): boolean => {
+    if (this.focusId !== id || !this.#blankDrafts.has(id)) return false;
+    this.#dispatch({ type: "setFocus", id: null });
+    return true;
+  };
+
   /** Delete a todo whose editor closed blank, leaving focus alone: with undo to its text from before the edit, unless that and its saved text are blank. */
   closeBlank = (id: string): void => {
     this.#deleteBlank(id, this.#editStart);
@@ -368,6 +474,10 @@ export class AppState {
 
   #deleteBlank(id: string, start: EditStart | null): void {
     this.#blankDrafts.delete(id);
+    if (this.fresh?.id === id && this.#find(id) === undefined) {
+      this.fresh = null;
+      return;
+    }
     const existing = this.#find(id);
     if (!existing) return;
     void this.holder.getStore().delete(existing);

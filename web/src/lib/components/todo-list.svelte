@@ -1,66 +1,38 @@
+<!-- @component The current list as inbox draws it: a card of rows per heading, Active's todos sharing a tag folded into bundles; an open bundle lifts out of its card while the rest dims, and a tap on the rest closes it. Rows joining or leaving the list grow in or collapse out. -->
 <script lang="ts">
-import { onDestroy, untrack } from "svelte";
+import CheckCheck from "@lucide/svelte/icons/check-check";
+import { untrack } from "svelte";
 import { getAppState } from "../utils/app-state.svelte";
-import { type Bucket, groupForFilter } from "../utils/group";
-import { type DropSlot, planMove } from "../utils/reorder";
+import { type Bucket, type GroupEntry, groupForFilter } from "../utils/group";
+import { dialogOpen, isEditableTarget } from "../utils/keyboard";
 import {
-  type Filter,
   heldInPlace,
-  isoToEpoch,
   matchesFilter,
   rankBySearch,
   sortForFilter,
   type Todo,
 } from "../utils/todo";
-import Logo from "./logo.svelte";
+import BundleRow from "./bundle-row.svelte";
+import { ListedRows } from "./row-motion";
 import TodoRow from "./todo-row.svelte";
 
-// How close to the top or bottom of the window a drag starts scrolling the page, and how fast.
-const SCROLL_EDGE_TOP_PX = 96;
-const SCROLL_EDGE_BOTTOM_PX = 120;
-const SCROLL_MAX_PX_PER_FRAME = 16;
-// The space between rows (`space-y-0.5`).
-const ROW_GAP_PX = 2;
-
-// `y` is where the gap for the dropped row opens, in page coordinates.
-type DropTarget = { slot: DropSlot; y: number; inPlace: boolean };
-
-type DragSession = {
-  todo: Todo;
-  pointerId: number;
-  targets: DropTarget[];
-  // Page coordinates, so they hold while the page scrolls under the drag.
-  centerY: number;
-  // Where each row and heading sat when the drag began, by `rowKey` or `headingKey`.
-  centers: Map<string, number>;
-  // How far the rows between the dragged row and its target step aside.
-  step: number;
-  mouse: boolean;
-  startClientY: number;
-  startScrollY: number;
-  clientY: number;
-  target: DropTarget | null;
-  frame: number;
+type BundleEntry = Extract<GroupEntry, { kind: "bundle" }>;
+type Chunk =
+  | { kind: "card"; key: string; entries: GroupEntry[] }
+  | { kind: "bundle"; key: string; bundle: BundleEntry };
+type Section = {
+  key: string;
+  title: string;
+  count: number;
+  doneAll: string[] | null;
+  chunks: Chunk[];
 };
 
-// A null hint is the "how to add one" line, which differs by screen size.
-type EmptyCopy = { title: string; hint: string | null };
-
-function emptyCopy(filter: Filter): EmptyCopy {
-  switch (filter) {
-    case "ACTIVE":
-      return { title: "Nothing to do.", hint: null };
-    case "SNOOZED":
-      return { title: "Nothing snoozed.", hint: "Snoozed todos wait here." };
-    case "DONE":
-      return {
-        title: "Nothing done yet.",
-        hint: "Completed todos land here.",
-      };
-    case "ALL":
-      return { title: "No todos.", hint: null };
-  }
-}
+// Rows and closed bundles sit joined in a heading's card: shared dividers, rounded only at its ends.
+const JOINED =
+  "border-t border-separator first:border-t-0 first:rounded-t-card last:rounded-b-card";
+// A row takes its rounding from the wrapper that joins it to its card.
+const IN_CARD = "rounded-[inherit]";
 
 const app = getAppState();
 const searching = $derived(app.search.trim().length > 0);
@@ -88,333 +60,288 @@ const placed = $derived.by(() => {
     : app.todos;
 });
 const liveById = $derived(new Map(app.todos.map((todo) => [todo.id, todo])));
-function live(todos: Todo[]): Todo[] {
-  return todos.map((todo) => liveById.get(todo.id) ?? todo);
+function live(todo: Todo): Todo {
+  return liveById.get(todo.id) ?? todo;
 }
 
+// Search covers every list: Active, Snoozed and Done.
 const ranked = $derived(
-  searching
-    ? live(
-        rankBySearch(
-          placed.filter((t) => matchesFilter(t, app.filter, app.now)),
-          app.search,
-        ),
-      )
-    : [],
+  searching ? rankBySearch(placed, app.search).map(live) : [],
 );
 const groups = $derived<Bucket[]>(
   searching
     ? []
     : groupForFilter(
         sortForFilter(
-          placed.filter((t) => matchesFilter(t, app.filter, app.now)),
+          placed.filter((todo) => matchesFilter(todo, app.filter, app.now)),
           app.filter,
         ),
         app.filter,
         app.now,
-      ).map((group) => ({ ...group, todos: live(group.todos) })),
+      ),
 );
-// In Snoozed a row only moves among rows snoozed to its own time.
-const tiedSnoozeTimes = $derived.by(() => {
-  const seen = new Set<number>();
-  const tied = new Set<number>();
-  if (app.filter !== "SNOOZED") return tied;
-  for (const todo of groups.flatMap((group) => group.todos)) {
-    if (!todo.snoozeUntil) continue;
-    const at = isoToEpoch(todo.snoozeUntil);
-    if (seen.has(at)) tied.add(at);
-    else seen.add(at);
-  }
-  return tied;
-});
 
-let container = $state<HTMLDivElement>();
-let dragging = $state.raw<{
-  id: string;
-  offset: number;
-  targetY: number;
-  mouse: boolean;
-} | null>(null);
-let session: DragSession | null = null;
-
-function rowKey(id: string): string {
-  return `row:${id}`;
+function entryKey(entry: GroupEntry): string {
+  return entry.kind === "todo" ? entry.todo.id : `bundle:${entry.key}`;
 }
 
-function headingKey(label: string): string {
-  return `heading:${label}`;
-}
-
-function movable(todo: Todo): boolean {
-  return (
-    app.filter !== "SNOOZED" ||
-    (todo.snoozeUntil !== null &&
-      tiedSnoozeTimes.has(isoToEpoch(todo.snoozeUntil)))
-  );
-}
-
-/** Every slot `todo` may be dropped at, top to bottom. */
-function allowedSlots(todo: Todo): { slot: DropSlot; moved: Todo }[] {
-  const now = Date.now();
-  const allowed: { slot: DropSlot; moved: Todo }[] = [];
-  for (const [bucket, group] of groups.entries()) {
-    const others = group.todos.filter((t) => t.id !== todo.id).length;
-    for (let index = 0; index <= others; index++) {
-      const slot = { bucket, index };
-      const moved = planMove(todo, app.filter, groups, slot, now);
-      if (moved !== null) allowed.push({ slot, moved });
+// A heading is one card of rows and closed bundles; the open bundle lifts out of it, splitting it.
+// Cards are keyed by their place under the heading, so finishing a card's top row keeps it.
+function sectionOf(bucket: Bucket): Section {
+  const chunks: Chunk[] = [];
+  let card: GroupEntry[] = [];
+  const endCard = () => {
+    if (card.length === 0) return;
+    chunks.push({
+      kind: "card",
+      key: `card:${bucket.key}:${chunks.length}`,
+      entries: card,
+    });
+    card = [];
+  };
+  for (const entry of bucket.entries) {
+    if (entry.kind === "bundle" && entry.key === app.openBundle) {
+      endCard();
+      chunks.push({ kind: "bundle", key: entryKey(entry), bundle: entry });
+    } else {
+      card.push(entry);
     }
   }
-  return allowed;
-}
-
-function dropTargets(todo: Todo, rows: Map<string, DOMRect>): DropTarget[] {
-  const own = rows.get(todo.id);
-  if (!own) return [];
-  return allowedSlots(todo).map(({ slot, moved }) => {
-    const others = groups[slot.bucket].todos.filter((t) => t.id !== todo.id);
-    const above = rows.get(others[slot.index - 1]?.id);
-    const below = rows.get(others[slot.index]?.id);
-    let y: number;
-    if (moved === todo) y = (own.top + own.bottom) / 2;
-    else if (above && below) y = (above.bottom + below.top) / 2;
-    else if (below) y = below.top;
-    else if (above) y = above.bottom;
-    else y = (own.top + own.bottom) / 2;
-    return { slot, y: y + window.scrollY, inPlace: moved === todo };
-  });
-}
-
-function updateDrag() {
-  if (!session) return;
-  const offset =
-    session.clientY -
-    session.startClientY +
-    window.scrollY -
-    session.startScrollY;
-  const probe = session.centerY + offset;
-  let nearest: DropTarget | null = null;
-  for (const target of session.targets) {
-    if (!nearest || Math.abs(target.y - probe) < Math.abs(nearest.y - probe)) {
-      nearest = target;
-    }
-  }
-  session.target = nearest;
-  dragging = {
-    id: session.todo.id,
-    offset,
-    targetY: nearest ? nearest.y : session.centerY,
-    mouse: session.mouse,
+  endCard();
+  return {
+    key: bucket.key,
+    title: bucket.label,
+    count: bucket.todos.length,
+    doneAll:
+      app.filter === "ACTIVE" && !bucket.pinned
+        ? bucket.todos.map((todo) => todo.id)
+        : null,
+    chunks,
   };
 }
 
-/** How far the row or heading `key` steps aside to open a gap at the drop target. */
-function shiftOf(key: string): number {
-  const center = session?.centers.get(key);
-  if (!dragging || !session || center === undefined) return 0;
-  if (center > session.centerY && center < dragging.targetY) {
-    return -session.step;
-  } else if (center < session.centerY && center > dragging.targetY) {
-    return session.step;
-  } else {
-    return 0;
-  }
-}
+const sections = $derived(groups.map(sectionOf));
+const bundleKeys = $derived(
+  groups.flatMap((bucket) =>
+    bucket.entries.flatMap((entry) =>
+      entry.kind === "bundle" ? [entry.key] : [],
+    ),
+  ),
+);
+// While a bundle is open, everything else dims.
+const spotlight = $derived(app.openBundle !== null);
 
-function scrollStep() {
-  if (!session) return;
-  const fromTop = session.clientY - SCROLL_EDGE_TOP_PX;
-  const fromBottom =
-    session.clientY - (window.innerHeight - SCROLL_EDGE_BOTTOM_PX);
-  let speed = 0;
-  if (fromTop < 0) speed = Math.max(-1, fromTop / SCROLL_EDGE_TOP_PX);
-  else if (fromBottom > 0) {
-    speed = Math.min(1, fromBottom / SCROLL_EDGE_BOTTOM_PX);
+// A bundle that went (too few todos left with its tag) is no longer open.
+$effect(() => {
+  const open = app.openBundle;
+  if (open !== null && !bundleKeys.includes(open)) {
+    untrack(() => app.setOpenBundle(null));
   }
-  if (speed !== 0) {
-    window.scrollBy(0, speed * SCROLL_MAX_PX_PER_FRAME);
-    updateDrag();
-  }
-  session.frame = requestAnimationFrame(scrollStep);
-}
+});
 
-function onDragMove(event: PointerEvent) {
-  if (!session || event.pointerId !== session.pointerId) return;
-  session.clientY = event.clientY;
-  updateDrag();
-}
-
-function endDrag(drop: boolean) {
-  const ended = session;
-  if (!ended) return;
-  session = null;
-  dragging = null;
-  cancelAnimationFrame(ended.frame);
-  window.removeEventListener("pointermove", onDragMove);
-  window.removeEventListener("pointerup", onDragUp);
-  window.removeEventListener("pointercancel", onDragCancel);
-  window.removeEventListener("keydown", onDragKey, true);
-  window.removeEventListener("touchmove", preventScroll);
-  document.body.style.cursor = "";
-  if (!drop || !ended.target || ended.target.inPlace) return;
-  // Planned again: the list or the clock may have moved on during the drag.
-  const current = app.todos.find((t) => t.id === ended.todo.id);
-  if (!current) return;
-  const moved = planMove(
-    current,
-    app.filter,
-    groups,
-    ended.target.slot,
-    Date.now(),
+// Editing a todo elsewhere closes the open bundle.
+$effect(() => {
+  const { focusId, openBundle } = app;
+  if (focusId === null || openBundle === null) return;
+  const inside = groups.some((bucket) =>
+    bucket.entries.some(
+      (entry) =>
+        entry.kind === "bundle" &&
+        entry.key === openBundle &&
+        entry.todos.some((todo) => todo.id === focusId),
+    ),
   );
-  if (moved !== null && moved !== current) app.move(moved);
-}
+  if (!inside) untrack(() => app.setOpenBundle(null));
+});
 
-function onDragUp(event: PointerEvent) {
-  if (event.pointerId === session?.pointerId) endDrag(true);
-}
+const listed = new ListedRows();
+const { enter: rowIn, leave: rowOut } = listed;
+$effect.pre(() => {
+  const keys = new Set<string>();
+  for (const todo of ranked) keys.add(todo.id);
+  for (const bucket of groups) {
+    for (const entry of bucket.entries) keys.add(entryKey(entry));
+  }
+  listed.note(keys);
+});
 
-function onDragCancel(event: PointerEvent) {
-  if (event.pointerId === session?.pointerId) endDrag(false);
-}
-
-function onDragKey(event: KeyboardEvent) {
-  if (event.key !== "Escape") return;
+// With a bundle open, a press on the dimmed rest closes it (ending any edit) rather than acting.
+function awayFromBundle(event: Event) {
+  if (app.openBundle === null) return;
   event.preventDefault();
   event.stopPropagation();
-  endDrag(false);
-}
-
-// A touch would otherwise scroll the page instead of moving the row.
-function preventScroll(event: TouchEvent) {
-  if (event.cancelable) event.preventDefault();
-}
-
-function startDrag(todo: Todo, event: PointerEvent) {
-  if (session || !container) return;
-  const rows = new Map<string, DOMRect>();
-  const centers = new Map<string, number>();
-  for (const element of container.querySelectorAll<HTMLElement>(
-    "[data-todo-id], [data-heading]",
-  )) {
-    const rect = element.getBoundingClientRect();
-    const center = (rect.top + rect.bottom) / 2 + window.scrollY;
-    const { todoId, heading } = element.dataset;
-    if (todoId !== undefined) {
-      rows.set(todoId, rect);
-      centers.set(rowKey(todoId), center);
-    } else if (heading !== undefined) {
-      centers.set(headingKey(heading), center);
-    }
+  if (event.type === "click") {
+    (document.activeElement as HTMLElement | null)?.blur();
+    app.setFocus(null);
+    app.setOpenBundle(null);
   }
-  const own = rows.get(todo.id);
-  if (!own) return;
-  app.setFocus(null);
-  session = {
-    todo,
-    pointerId: event.pointerId,
-    targets: dropTargets(todo, rows),
-    centerY: (own.top + own.bottom) / 2 + window.scrollY,
-    centers,
-    step: own.height + ROW_GAP_PX,
-    mouse: event.pointerType === "mouse",
-    startClientY: event.clientY,
-    startScrollY: window.scrollY,
-    clientY: event.clientY,
-    target: null,
-    frame: requestAnimationFrame(scrollStep),
-  };
-  window.addEventListener("pointermove", onDragMove);
-  window.addEventListener("pointerup", onDragUp);
-  window.addEventListener("pointercancel", onDragCancel);
-  window.addEventListener("keydown", onDragKey, true);
-  window.addEventListener("touchmove", preventScroll, { passive: false });
-  if (session.mouse) document.body.style.cursor = "grabbing";
-  updateDrag();
 }
 
-// The slots a drag measured belong to the list it started in.
-$effect(() => {
-  void app.filter;
-  void app.search;
-  untrack(() => endDrag(false));
+// The page's empty space: not the open bundle, nor a control, a floating one or a dialog included.
+function onEmptySpace(event: Event): boolean {
+  const { target } = event;
+  return (
+    target instanceof Element &&
+    target.closest("main") !== null &&
+    target.closest(
+      "[data-bundle], header, nav, dialog, button, a, input, [role=toolbar], .fixed",
+    ) === null
+  );
+}
+
+// Both ends of a click count, so a text selection dragged out of the bundle leaves it open.
+let pressedEmptySpace = false;
+
+function onPageClick(event: MouseEvent) {
+  if (app.openBundle === null || !pressedEmptySpace) return;
+  if (onEmptySpace(event)) app.setOpenBundle(null);
+}
+
+function onKey(event: KeyboardEvent) {
+  if (event.key !== "Escape" || app.openBundle === null) return;
+  if (event.defaultPrevented || isEditableTarget(event.target)) return;
+  if (dialogOpen()) return;
+  event.preventDefault();
+  app.setOpenBundle(null);
+}
+
+const emptyText = $derived.by(() => {
+  if (searching) return "No todos match that search.";
+  switch (app.filter) {
+    case "SNOOZED":
+      return "Nothing snoozed.";
+    case "DONE":
+      return "Nothing done yet.";
+    default:
+      return "Nothing to do.";
+  }
 });
-
-onDestroy(() => endDrag(false));
-
-const empty = $derived<EmptyCopy>(
-  searching
-    ? { title: `No todos match “${app.search}”`, hint: "Try fewer words." }
-    : emptyCopy(app.filter),
-);
+const emptyHint = $derived.by(() => {
+  if (searching) return "Try fewer words.";
+  switch (app.filter) {
+    case "SNOOZED":
+      return "Snoozed todos wait here.";
+    case "DONE":
+      return "Completed todos land here.";
+    default:
+      return "Snoozed and done todos are in Snoozed and Done.";
+  }
+});
 </script>
 
-{#snippet row(todo: Todo, canMove: boolean)}
-  <TodoRow
-    {todo}
-    movable={canMove}
-    dragged={dragging?.id === todo.id}
-    offset={dragging?.id === todo.id
-      ? dragging.offset
-      : shiftOf(rowKey(todo.id))}
-    gliding={dragging !== null && dragging.id !== todo.id}
-    onDragStart={(event) => startDrag(todo, event)}
-  />
+<svelte:window
+  onkeydown={onKey}
+  onpointerdown={(event) => {
+    pressedEmptySpace = onEmptySpace(event);
+  }}
+  onclick={onPageClick}
+/>
+
+{#snippet entryRow(entry: GroupEntry)}
+  {#if entry.kind === "todo"}
+    <TodoRow todo={live(entry.todo)} class={IN_CARD} />
+  {:else}
+    <BundleRow
+      tag={entry.key}
+      name={entry.name}
+      todos={entry.todos.map(live)}
+      open={false}
+      class={IN_CARD}
+    />
+  {/if}
 {/snippet}
 
-{#if groups.length === 0 && ranked.length === 0}
-  <div class="flex flex-col items-center text-center py-20 gap-2">
-    <Logo class="w-8 h-10 text-border mb-2" shadowClass="fill-border-strong" />
-    <div class="text-[15px] text-text">{empty.title}</div>
-    <div class="text-[13px] text-text-secondary">
-      {#if empty.hint === null}
-        <span class="hidden md:inline">Press n to add one.</span>
-        <span class="md:hidden">Tap + to add one.</span>
-      {:else}
-        {empty.hint}
-      {/if}
-    </div>
+{#if sections.length === 0 && ranked.length === 0}
+  <div class="pt-16 flex flex-col items-center gap-1 text-center">
+    <p class="text-text">{emptyText}</p>
+    <p class="text-[13px] text-text-secondary">{emptyHint}</p>
+  </div>
+{:else if searching}
+  <div class="h-9 flex items-end px-5 pb-2.5">
+    <h2 class="text-[13px] font-semibold text-text-secondary">
+      Results
+      <span class="font-normal text-muted tabular-nums">{ranked.length}</span>
+    </h2>
+  </div>
+  <div class="flex flex-col rounded-card bg-surface shadow-card">
+    {#each ranked as todo (todo.id)}
+      <div
+        class={JOINED}
+        data-move-key={todo.id}
+        in:rowIn={todo.id}
+        out:rowOut={todo.id}
+      >
+        <TodoRow {todo} showState class={IN_CARD} />
+      </div>
+    {/each}
   </div>
 {:else}
-  <div
-    bind:this={container}
-    class={[
-      "relative space-y-5",
-      dragging && "select-none",
-      // Keeps rows the mouse passes over from showing their hover actions.
-      dragging?.mouse && "pointer-events-none",
-    ]}
-  >
-    {#if searching}
-      <div class="space-y-0.5">
-        {#each ranked as todo (todo.id)}
-          {@render row(todo, false)}
-        {/each}
+  <div class="relative">
+    {#each sections as section, sectionIndex (section.key)}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div
+        onpointerdowncapture={awayFromBundle}
+        onmousedowncapture={awayFromBundle}
+        onclickcapture={awayFromBundle}
+        class={[
+          "flex items-end justify-between gap-2 px-5 pb-2.5 transition-opacity duration-200",
+          sectionIndex === 0 ? "h-9" : "h-14",
+          spotlight && "opacity-45",
+        ]}
+      >
+        <h2 class="text-[13px] font-semibold text-text-secondary">
+          {section.title}
+          <span class="ml-1 font-normal text-muted tabular-nums"
+            >{section.count}</span
+          >
+        </h2>
+        {#if section.doneAll}
+          {@const ids = section.doneAll}
+          <button
+            type="button"
+            onclick={() => app.completeAll(ids)}
+            aria-label={`Done all in ${section.title}`}
+            class="hit-target -mb-1 -mr-2.5 h-7 flex items-center gap-1.5 px-2.5 rounded-full text-[13px] font-medium text-text-secondary hover:bg-accent-soft hover:text-accent-strong focus-visible:bg-accent-soft focus-visible:text-accent-strong transition-colors"
+          >
+            <CheckCheck class="w-4 h-4" aria-hidden="true" />
+            Done all
+          </button>
+        {/if}
       </div>
-    {/if}
-    {#each groups as group (group.label)}
-      <section>
-        <div
-          data-heading={group.label}
-          style:transform={dragging
-            ? `translateY(${shiftOf(headingKey(group.label))}px)`
-            : null}
-          class={[
-            "flex gap-2 px-3 pb-1.5 text-[12.5px] font-semibold text-text-secondary",
-            dragging && "transition-transform duration-150 ease-out",
-          ]}
-        >
-          <span>{group.label}</span>
-          <span class="font-normal text-muted tabular-nums">
-            {group.todos.length}
-          </span>
-        </div>
-        <div class="space-y-0.5">
-          {#each group.todos as todo (todo.id)}
-            {@render row(todo, movable(todo))}
-          {/each}
-        </div>
-      </section>
+      {#each section.chunks as chunk (chunk.key)}
+        {#if chunk.kind === "bundle"}
+          <div class="my-4">
+            <BundleRow
+              tag={chunk.bundle.key}
+              name={chunk.bundle.name}
+              todos={chunk.bundle.todos.map(live)}
+              open
+            />
+          </div>
+        {:else}
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <div
+            onpointerdowncapture={awayFromBundle}
+            onmousedowncapture={awayFromBundle}
+            onclickcapture={awayFromBundle}
+            class={[
+              "flex flex-col rounded-card bg-surface shadow-card transition-opacity duration-200",
+              spotlight && "opacity-45",
+            ]}
+          >
+            {#each chunk.entries as entry (entryKey(entry))}
+              <div
+                class={JOINED}
+                data-move-key={entryKey(entry)}
+                in:rowIn={entryKey(entry)}
+                out:rowOut={entryKey(entry)}
+              >
+                {@render entryRow(entry)}
+              </div>
+            {/each}
+          </div>
+        {/if}
+      {/each}
     {/each}
   </div>
 {/if}

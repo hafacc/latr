@@ -36,7 +36,7 @@ class TodoGroupsTest {
             StatusFilter.ACTIVE, now, zone,
         )
         assertEquals(listOf("today"), byLabel(groups)["Today"])
-        assertEquals(listOf("ancient"), byLabel(groups)["Earlier"])
+        assertEquals(listOf("ancient"), byLabel(groups)["March"])
     }
 
     @Test
@@ -51,7 +51,7 @@ class TodoGroupsTest {
         assertEquals("Pinned", groups[0].label)
         assertEquals(listOf("pin"), groups[0].todos.map { it.id })
         assertEquals(listOf("plain"), byLabel(groups)["Today"])
-        assertNull(byLabel(groups)["Earlier"])
+        assertNull(byLabel(groups)["March"])
     }
 
     @Test
@@ -61,12 +61,12 @@ class TodoGroupsTest {
     }
 
     @Test
-    fun `yesterday and this week buckets`() {
+    fun `yesterday and this month buckets`() {
         val groups = groupForFilter(
             listOf(Todo(id = "y", modifiedAt = now - day), Todo(id = "w", modifiedAt = now - 5 * day)),
             StatusFilter.ACTIVE, now, zone,
         )
-        assertEquals(listOf("Yesterday", "This week"), groups.map { it.label })
+        assertEquals(listOf("Yesterday", "This month"), groups.map { it.label })
     }
 
     @Test
@@ -79,12 +79,12 @@ class TodoGroupsTest {
             StatusFilter.DONE, now, zone,
         )
         assertEquals(listOf("today"), byLabel(groups)["Today"])
-        assertEquals(listOf("pin-old"), byLabel(groups)["Earlier"])
+        assertEquals(listOf("pin-old"), byLabel(groups)["March"])
         assertFalse(groups.any { it.label == "Pinned" })
     }
 
     @Test
-    fun `snoozed buckets by local-day threshold of snoozeUntil`() {
+    fun `snoozed buckets by future section of snoozeUntil`() {
         val groups = groupForFilter(
             listOf(
                 Todo(id = "later-today", snoozeUntil = iso(now + 4 * hour)),
@@ -95,9 +95,9 @@ class TodoGroupsTest {
             StatusFilter.SNOOZED, now, zone,
         )
         val labels = byLabel(groups)
-        assertEquals(listOf("later-today"), labels["Later today"])
+        assertEquals(listOf("later-today"), labels["Today"])
         assertEquals(listOf("tomorrow"), labels["Tomorrow"])
-        assertEquals(listOf("thisweek"), labels["This week"])
-        assertEquals(listOf("far"), labels["Later"])
+        assertEquals(listOf("thisweek"), labels["This Saturday"])
+        assertEquals(listOf("far"), labels["May"])
     }
 }

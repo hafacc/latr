@@ -261,7 +261,7 @@ describe("planMove", () => {
 
     test("rows snoozed to one time reorder among themselves", () => {
       expect(order(snoozed, "SNOOZED")).toEqual([
-        "[Later today]",
+        "[Today]",
         "soon",
         "t1",
         "t2",

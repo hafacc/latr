@@ -1,21 +1,24 @@
 import type { SnoozeUndo } from "./snooze-stats-store";
-import type { Filter, Todo } from "./todo";
+import type { Todo, View } from "./todo";
 
 // Most-recent-wins undo: "delete" restores via re-insert, the others via update.
 export const UNDO_MS = 5000;
 
-export type UndoKind = "delete" | "snooze" | "complete" | "move";
+export type UndoKind = "delete" | "snooze" | "complete" | "pin";
 export type UndoEntry = {
   kind: UndoKind;
   todos: Todo[];
   // Only set for "snooze": the learned-suggestion credit this pick added, so undo can retract it.
   snoozeUndo?: SnoozeUndo;
-  // Only set for "complete" of a repeating todo: the next copy it made, which undo deletes.
-  spawned?: Todo;
+  // Only set for "complete" of repeating todos: the next copies it made, which undo deletes.
+  spawned?: Todo[];
 };
 
-/** What undoing `entry` writes: rows saved back as they were, copies deleted, deleted rows re-inserted. */
-export function undoWrites(entry: UndoEntry): {
+/** What undoing `entry` writes: rows saved back as they were, unless deleted since (`isLive` says), copies deleted, deleted rows re-inserted. */
+export function undoWrites(
+  entry: UndoEntry,
+  isLive: (id: string) => boolean,
+): {
   put: Todo[];
   remove: Todo[];
   restore: Todo[];
@@ -24,15 +27,15 @@ export function undoWrites(entry: UndoEntry): {
     return { put: [], remove: [], restore: entry.todos };
   } else {
     return {
-      put: entry.todos,
-      remove: entry.spawned ? [entry.spawned] : [],
+      put: entry.todos.filter((todo) => isLive(todo.id)),
+      remove: entry.spawned ?? [],
       restore: [],
     };
   }
 }
 
 export type UiState = {
-  filter: Filter;
+  filter: View;
   search: string;
   focusId: string | null;
   lastUndo: UndoEntry | null;
@@ -40,7 +43,7 @@ export type UiState = {
 };
 
 export type UiAction =
-  | { type: "setFilter"; filter: Filter }
+  | { type: "setFilter"; filter: View }
   | { type: "setSearch"; search: string }
   | { type: "setFocus"; id: string | null }
   | { type: "setUndo"; entry: UndoEntry }
