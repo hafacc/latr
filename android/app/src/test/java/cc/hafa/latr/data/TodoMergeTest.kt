@@ -94,4 +94,13 @@ class TodoMergeTest {
         assertEquals(emptyList<Todo>(), plan.toPush)
         assertEquals(emptyList<String>(), plan.toDropLocalIds)
     }
+
+    @Test
+    fun `only rows as they were moved are taken off the device`() {
+        val milk = Todo(id = "a", text = "Milk")
+        val bread = Todo(id = "b", text = "Bread")
+        val added = Todo(id = "c", text = "Eggs")
+        val now = listOf(milk, bread.copy(text = "Rye bread"), added)
+        assertEquals(listOf(milk), unchangedSince(listOf(milk, bread), now))
+    }
 }

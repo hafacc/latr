@@ -49,6 +49,7 @@ fun TodoScreen(
     val snoozePickLog by viewModel.snoozePickLog.collectAsState()
     val undoVisible by viewModel.undoVisible.collectAsState()
     val undoLabel by viewModel.undoLabel.collectAsState()
+    val leaving by viewModel.leaving.collectAsState()
     val signOutPending by viewModel.signOutPending.collectAsState()
 
     var snoozeTarget by remember { mutableStateOf<SnoozeTarget?>(null) }
@@ -130,6 +131,7 @@ fun TodoScreen(
         val isAdmin by produceState(false, signedIn) { value = signedIn != null && authManager?.isAdmin() == true }
         MoreSheet(
             authState = authState,
+            leaving = leaving,
             pickLogEnabled = snoozePickLog == true,
             onPickLogChange = { viewModel.setSnoozePickLog(it) },
             isAdmin = isAdmin,
@@ -141,8 +143,8 @@ fun TodoScreen(
                             context,
                             "Sign-in didn't complete, or syncing this device's edits " +
                                 "failed — nothing was lost, but edits and deletes made " +
-                                "while signed out may not have synced. Sign out and back " +
-                                "in to retry.",
+                                "while signed out may not have synced yet. latr tries " +
+                                "again when it reconnects or next starts.",
                             Toast.LENGTH_LONG,
                         ).show()
                     }
@@ -153,7 +155,7 @@ fun TodoScreen(
                 viewModel.deleteAccount(keep) { result ->
                     if (result.isFailure) {
                         Toast.makeText(
-                            context,
+                            context.applicationContext,
                             "Account deletion didn't finish — some remote data " +
                                 "may already be gone. Please try again.",
                             Toast.LENGTH_LONG,

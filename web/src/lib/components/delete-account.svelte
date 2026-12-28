@@ -4,15 +4,16 @@ import { onAuthStateChanged, type User } from "firebase/auth";
 import { getAppState } from "../utils/app-state.svelte";
 import { auth, firebaseConfigured } from "../utils/firebase";
 import { preloadGoogleSignIn } from "../utils/google-identity";
-import { DELETE_ACCOUNT_WARNING } from "../utils/info-pages";
+import { DELETE_ACCOUNT_WARNING, DELETING_ACCOUNT } from "../utils/info-pages";
 import GoogleMark from "./google-mark.svelte";
 
-type Stage = "idle" | "working" | "deleted" | "kept" | "failed";
+type Stage = "idle" | "deleted" | "kept" | "failed";
 
 const button =
   "h-10 px-4 rounded-[10px] text-sm font-medium transition-colors disabled:opacity-50";
 
-const { holder } = getAppState();
+const app = getAppState();
+const { holder } = app;
 let user = $state.raw<User | null>(null);
 let stage = $state<Stage>("idle");
 const finished = $derived(stage === "deleted" || stage === "kept");
@@ -37,7 +38,7 @@ async function signIn(): Promise<void> {
 }
 
 async function remove(keep: boolean): Promise<void> {
-  stage = "working";
+  stage = "idle";
   try {
     await holder.deleteAccount(keep);
     stage = keep ? "kept" : "deleted";
@@ -68,8 +69,9 @@ async function remove(keep: boolean): Promise<void> {
       <span class="text-text">{user.email ?? user.displayName}</span>.
       <button
         type="button"
+        disabled={app.deletingAccount}
         onclick={() => void holder.signOut()}
-        class="text-accent hover:underline"
+        class="text-accent hover:underline disabled:opacity-50"
       >
         Use a different account
       </button>
@@ -86,7 +88,7 @@ async function remove(keep: boolean): Promise<void> {
     <div class="mt-5 flex flex-wrap gap-2">
       <button
         type="button"
-        disabled={stage === "working"}
+        disabled={app.deletingAccount}
         onclick={() => void remove(true)}
         class={[
           button,
@@ -97,7 +99,7 @@ async function remove(keep: boolean): Promise<void> {
       </button>
       <button
         type="button"
-        disabled={stage === "working"}
+        disabled={app.deletingAccount}
         onclick={() => void remove(false)}
         class={[button, "bg-danger text-on-danger hover:opacity-90"]}
       >
@@ -110,6 +112,7 @@ async function remove(keep: boolean): Promise<void> {
     </p>
     <button
       type="button"
+      disabled={app.deletingAccount}
       onclick={() => void signIn()}
       class={[
         button,
@@ -119,6 +122,9 @@ async function remove(keep: boolean): Promise<void> {
       <GoogleMark />
       Continue with Google
     </button>
+  {/if}
+  {#if app.deletingAccount}
+    <p role="status" class="mt-4 mb-0">{DELETING_ACCOUNT}</p>
   {/if}
   <p class="mt-9 mb-0">
     The Android app has the same option in its account menu.

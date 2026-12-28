@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import cc.hafa.latr.data.LeavingStep
 import cc.hafa.latr.ui.auth.AuthState
 import cc.hafa.latr.ui.auth.InfoBottomSheet
 import cc.hafa.latr.ui.auth.ProfilePhoto
@@ -72,12 +73,14 @@ private enum class MoreStep { PRIVACY, SUPPORT, STATS, DELETE }
  * suggestions" switch and Stats ([isAdmin]) while signed in, Privacy, Support, Feedback and Source
  * code, then the account with Sign out and Delete account, or Sign in with Google while signed out.
  * The switch flips in place; anything else picked closes the sheet, opening its own page (Privacy,
- * Support, Stats, the delete dialog) in its place.
+ * Support, Stats, the delete dialog) in its place. While a sign-out or deletion ([leaving]) runs,
+ * the account rows say so and do nothing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MoreSheet(
     authState: AuthState,
+    leaving: LeavingStep?,
     pickLogEnabled: Boolean,
     onPickLogChange: (Boolean) -> Unit,
     isAdmin: Boolean,
@@ -152,12 +155,23 @@ internal fun MoreSheet(
                                 )
                             }
                         }
-                        TextButton(onClick = { pick(onSignOut) }) {
-                            Text("Sign out", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = { pick(onSignOut) }, enabled = leaving == null) {
+                            Text(
+                                if (leaving == LeavingStep.SIGNING_OUT) "Signing out…" else "Sign out",
+                                color = if (leaving == null) colors.accent else colors.textSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
-                    SheetRow("Delete account", Icons.Outlined.DeleteOutline, tint = MaterialTheme.colorScheme.error) {
-                        pick { step = MoreStep.DELETE }
+                    if (leaving != LeavingStep.DELETING) {
+                        SheetRow(
+                            "Delete account",
+                            Icons.Outlined.DeleteOutline,
+                            tint = if (leaving == null) MaterialTheme.colorScheme.error else colors.textSecondary,
+                            enabled = leaving == null,
+                        ) {
+                            pick { step = MoreStep.DELETE }
+                        }
                     }
                 } else {
                     Row(
@@ -172,10 +186,14 @@ internal fun MoreSheet(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = { pick(onSignIn) }) {
-                            Text("Sign in", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = { pick(onSignIn) }, enabled = leaving == null) {
+                            Text("Sign in", color = if (leaving == null) colors.accent else colors.textSecondary, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                }
+                // Firebase can end the sign-in before the deletion answers, so this shows signed out too.
+                if (leaving == LeavingStep.DELETING) {
+                    SheetRow("Deleting account…", Icons.Outlined.DeleteOutline, tint = colors.textSecondary, enabled = false) {}
                 }
             }
         }
@@ -237,9 +255,9 @@ private fun SheetHeading(text: String) {
     )
 }
 
-/** A row of the sheet: [icon] and [title], in [tint] when given. */
+/** A row of the sheet: [icon] and [title], in [tint] when given; it can be pressed when [enabled]. */
 @Composable
-private fun SheetRow(title: String, icon: ImageVector, tint: Color? = null, onClick: () -> Unit) {
+private fun SheetRow(title: String, icon: ImageVector, tint: Color? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val colors = paper
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -249,7 +267,7 @@ private fun SheetRow(title: String, icon: ImageVector, tint: Color? = null, onCl
             .padding(horizontal = 12.dp)
             .heightIn(min = 52.dp)
             .clip(ROW_SHAPE)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp),
     ) {
         Box(modifier = Modifier.width(24.dp), contentAlignment = Alignment.Center) {

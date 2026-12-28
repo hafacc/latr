@@ -13,6 +13,7 @@ import { getAuthState } from "../utils/auth.svelte";
 import { preloadGoogleSignIn } from "../utils/google-identity";
 import {
   DELETE_ACCOUNT_WARNING,
+  DELETING_ACCOUNT,
   FEEDBACK_URL,
   type InfoPage,
   PRIVACY,
@@ -193,24 +194,31 @@ $effect(() => {
         />
       {/if}
     {/if}
+    {#if app.deletingAccount}
+      <p role="status" class="m-0 px-2 text-sm text-text-secondary">
+        {DELETING_ACCOUNT}
+      </p>
+    {/if}
     <div class="flex flex-col">
       <button
         type="button"
+        disabled={app.deletingAccount}
         onclick={async () => {
           if ((await auth.signOut(false)) === "pending") unsynced = true;
           else onDone();
         }}
-        class={row}
+        class={[row, "disabled:opacity-50"]}
       >
         <LogOut class="w-4 h-4 text-text-secondary" />
         Sign out
       </button>
       <button
         type="button"
+        disabled={app.deletingAccount}
         onclick={() => {
           confirming = true;
         }}
-        class="flex items-center gap-2.5 h-10 px-2 rounded-[10px] text-sm text-danger hover:bg-danger-soft transition-colors"
+        class="flex items-center gap-2.5 h-10 px-2 rounded-[10px] text-sm text-danger hover:bg-danger-soft transition-colors disabled:opacity-50"
       >
         <Trash2 class="w-4 h-4" />
         Delete account
@@ -219,11 +227,12 @@ $effect(() => {
   {:else}
     <button
       type="button"
+      disabled={app.deletingAccount}
       onclick={async () => {
         await auth.signIn();
         onDone();
       }}
-      class="flex items-center justify-center gap-2 h-10 rounded-[10px] bg-surface border border-border text-sm font-medium text-text hover:bg-surface-hover transition-colors"
+      class="flex items-center justify-center gap-2 h-10 rounded-[10px] bg-surface border border-border text-sm font-medium text-text hover:bg-surface-hover transition-colors disabled:opacity-50"
     >
       <GoogleMark />
       Continue with Google

@@ -7,6 +7,7 @@ import {
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
+  persistentMultipleTabManager,
   terminate,
 } from "firebase/firestore";
 import {
@@ -62,7 +63,9 @@ export function db(): Firestore {
   if (cachedDb) return cachedDb;
   try {
     cachedDb = initializeFirestore(app(), {
-      localCache: persistentLocalCache(),
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
     });
     if (usesEmulators()) {
       connectFirestoreEmulator(cachedDb, EMULATOR_HOST, 8080);

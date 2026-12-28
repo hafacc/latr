@@ -10,6 +10,8 @@ let commitBatch: (writes: Write[]) => Promise<void>;
 let deleteOnServer: () => Promise<void> = async () => {};
 let tellAuth: (user: { uid: string } | null) => void = () => {};
 let offline = false;
+let signOutOfFirebase: () => Promise<void> = async () => {};
+let writesSent: () => Promise<void> = async () => {};
 let sendSnapshot: ((snap: unknown) => void) | null = null;
 
 function land(writes: Write[]): void {
@@ -40,6 +42,7 @@ mock.module("firebase/firestore", () => ({
     if (offline) throw new Error("offline");
     return { docs: docs() };
   },
+  waitForPendingWrites: () => writesSent(),
   terminate: async () => {},
   clearIndexedDbPersistence: async () => {},
   onSnapshot: (target: { id?: string }, ...rest: unknown[]) => {
@@ -76,7 +79,7 @@ mock.module("firebase/functions", () => ({
 }));
 mock.module("./firebase", () => ({
   ...realFirebase,
-  auth: () => ({ signOut: async () => {} }),
+  auth: () => ({ signOut: () => signOutOfFirebase() }),
   functions: () => ({}),
   clearDbCache: async () => {},
   db: () => ({}),
@@ -99,8 +102,10 @@ beforeEach(() => {
   account.clear();
   batches.length = 0;
   offline = false;
+  writesSent = async () => {};
+  signOutOfFirebase = async () => {};
+  deleteOnServer = async () => {};
   commitBatch = async (writes) => land(writes);
-  Object.assign(globalThis, { window: globalThis });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     writable: true,
@@ -114,7 +119,6 @@ beforeEach(() => {
 
 afterAll(() => {
   console.error = originalConsoleError;
-  Reflect.deleteProperty(globalThis, "window");
   if (originalStorage) {
     Object.defineProperty(globalThis, "localStorage", originalStorage);
   } else {
@@ -127,6 +131,52 @@ function openTab(): InstanceType<typeof LocalTodoStore> {
   store.hydrate();
   return store;
 }
+
+function accountTexts(): unknown[] {
+  return [...account.values()].map((fields) => fields.text).sort();
+}
+
+test("sign-in moves what another tab saved since this one read it", async () => {
+  const holder = new TodoStoreHolder();
+  holder.hydrate();
+  await openTab().insert(newTodo("from the other tab"));
+  await holder.signIn();
+  expect(accountTexts()).toEqual(["from the other tab"]);
+  expect(openTab().getWithTombstones()).toEqual([]);
+});
+
+test("sign-in also moves what another tab saves during the push", async () => {
+  const typed = newTodo("typed");
+  const otherTab = openTab();
+  await otherTab.insert(typed);
+  const holder = new TodoStoreHolder();
+  holder.hydrate();
+  commitBatch = async (writes) => {
+    land(writes);
+    if (batches.length === 1) {
+      await otherTab.update({ ...typed, text: "typed more" });
+      await otherTab.insert(newTodo("added"));
+    }
+  };
+  await holder.signIn();
+  expect(accountTexts()).toEqual(["added", "typed more"]);
+  expect(openTab().getWithTombstones()).toEqual([]);
+});
+
+test("a failed push keeps the saved todos", async () => {
+  await openTab().insert(newTodo("kept"));
+  const holder = new TodoStoreHolder();
+  holder.hydrate();
+  commitBatch = async () => {
+    throw new Error("rejected");
+  };
+  await expect(holder.signIn()).rejects.toThrow("rejected");
+  expect(
+    openTab()
+      .getTodos()
+      .map((todo) => todo.text),
+  ).toEqual(["kept"]);
+});
 
 function accountStore(todos: Todo[]): InstanceType<typeof FirestoreTodoStore> {
   for (const todo of todos) account.set(todo.id, { ...todo });
@@ -324,6 +374,81 @@ describe("deleting the account but keeping its todos", () => {
     expect(asked).toBe(false);
   });
 
+  /** Two todos in the account, and a delete that ends when `answer` is called. */
+  function slowDelete(): { answer: () => void } {
+    for (const todo of [newTodo("one"), newTodo("two")]) {
+      account.set(todo.id, { ...todo });
+    }
+    const call = { answer: () => {} };
+    deleteOnServer = () =>
+      new Promise((resolve) => {
+        call.answer = () => {
+          account.clear();
+          resolve();
+        };
+      });
+    return call;
+  }
+
+  test("a sign-out or second delete is refused while it runs, and costs nothing", async () => {
+    const call = slowDelete();
+    const holder = signedIn();
+    const deleting = holder.deleteAccount(true);
+    await Bun.sleep(5);
+    expect(holder.isDeletingAccount()).toBe(true);
+    await expect(holder.signOut(true)).rejects.toThrow("being deleted");
+    await expect(holder.deleteAccount(true)).rejects.toThrow("being deleted");
+    await expect(holder.deleteAccount(false)).rejects.toThrow("being deleted");
+    await expect(holder.signIn()).rejects.toThrow("being deleted");
+    call.answer();
+    await deleting;
+    expect(holder.isDeletingAccount()).toBe(false);
+    expect(onDevice()).toEqual(["one", "two"]);
+  });
+
+  test("the user going away while it runs, as when another tab signs out, still keeps them", async () => {
+    const call = slowDelete();
+    const holder = signedIn();
+    const deleting = holder.deleteAccount(true);
+    await Bun.sleep(5);
+    tellAuth(null);
+    await Bun.sleep(1);
+    call.answer();
+    await deleting;
+    expect(onDevice()).toEqual(["one", "two"]);
+  });
+
+  test("todos of a failed try go on the device when Firebase then signs the user out", async () => {
+    slowDelete();
+    const holder = signedIn();
+    deleteOnServer = async () => {
+      account.clear();
+      throw new Error("lost");
+    };
+    await expect(holder.deleteAccount(true)).rejects.toThrow("lost");
+    expect(onDevice()).toEqual([]);
+    tellAuth(null);
+    expect(onDevice()).toEqual(["one", "two"]);
+  });
+
+  test("so do those of a try that fails after the user is gone", async () => {
+    let fail = () => {};
+    const todo = newTodo("one");
+    account.set(todo.id, { ...todo });
+    deleteOnServer = () =>
+      new Promise((_, reject) => {
+        fail = () => reject(new Error("lost"));
+      });
+    const holder = signedIn();
+    const deleting = holder.deleteAccount(true);
+    await Bun.sleep(5);
+    tellAuth(null);
+    expect(onDevice()).toEqual([]);
+    fail();
+    await expect(deleting).rejects.toThrow("lost");
+    expect(onDevice()).toEqual(["one"]);
+  });
+
   test("todos of a failed try are forgotten on sign-out", async () => {
     const todo = newTodo("mine");
     account.set(todo.id, { ...todo });
@@ -333,10 +458,90 @@ describe("deleting the account but keeping its todos", () => {
       throw new Error("lost");
     };
     await expect(holder.deleteAccount(true)).rejects.toThrow("lost");
+    signOutOfFirebase = async () => tellAuth(null);
     await holder.signOut(true);
+    expect(onDevice()).toEqual([]);
     tellAuth({ uid: "me" });
     deleteOnServer = async () => {};
     await holder.deleteAccount(true);
+    expect(onDevice()).toEqual([]);
+  });
+});
+
+describe("todos a sign-in cut short left on the device", () => {
+  const until = async (met: () => boolean) => {
+    for (let turn = 0; turn < 50 && !met(); turn++) await Bun.sleep(1);
+  };
+
+  test("move into the account at the next start", async () => {
+    await openTab().insert(newTodo("left behind"));
+    signedIn();
+    await until(() => accountTexts().length > 0 && onDevice().length === 0);
+    expect(accountTexts()).toEqual(["left behind"]);
+    expect(onDevice()).toEqual([]);
+  });
+
+  test("wait on the device while the server can't be reached, then move on reconnect", async () => {
+    console.error = mock(() => {});
+    offline = true;
+    await openTab().insert(newTodo("left behind"));
+    const holder = signedIn();
+    await Bun.sleep(5);
+    expect(onDevice()).toEqual(["left behind"]);
+    expect(batches).toEqual([]);
+    offline = false;
+    holder.reattach();
+    await until(() => onDevice().length === 0);
+    expect(accountTexts()).toEqual(["left behind"]);
+  });
+
+  test("stay on the device when deleting the account kept them, until a new sign-in", async () => {
+    const todo = newTodo("kept");
+    account.set(todo.id, { ...todo });
+    const holder = signedIn();
+    deleteOnServer = async () => account.clear();
+    await holder.deleteAccount(true);
+    // Another tab still signed in to the deleted account.
+    const other = signedIn();
+    other.reattach();
+    await Bun.sleep(5);
+    expect(accountTexts()).toEqual([]);
+    expect(onDevice()).toEqual(["kept"]);
+    await other.signIn();
+    expect(accountTexts()).toEqual(["kept"]);
+    expect(onDevice()).toEqual([]);
+  });
+
+  test("a sign-out while they are pushed doesn't leave them on the device too", async () => {
+    await openTab().insert(newTodo("mine"));
+    let answer = () => {};
+    commitBatch = (writes) =>
+      new Promise((resolve) => {
+        answer = () => {
+          land(writes);
+          resolve();
+        };
+      });
+    writesSent = async () => {
+      answer();
+      await Bun.sleep(2);
+    };
+    const holder = signedIn();
+    await until(() => batches.length > 0);
+    expect(await holder.signOut()).toBe("done");
+    expect(accountTexts()).toEqual(["mine"]);
+    expect(onDevice()).toEqual([]);
+  });
+
+  test("a sign-out stops the move, leaving them on the device", async () => {
+    await openTab().insert(newTodo("left behind"));
+    commitBatch = () => new Promise(() => {});
+    const holder = signedIn();
+    await until(() => batches.length > 0);
+    await holder.signOut(true);
+    expect(onDevice()).toEqual(["left behind"]);
+    commitBatch = async (writes) => land(writes);
+    await holder.signIn();
     expect(onDevice()).toEqual([]);
   });
 });

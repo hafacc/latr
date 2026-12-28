@@ -23,3 +23,9 @@ fun planMerge(local: List<Todo>, remote: Map<String, Todo>): MergePlan {
     }
     return MergePlan(toPush, toDropLocalIds)
 }
+
+/** The rows of [now] that are exactly as [moved] has them. */
+fun unchangedSince(moved: List<Todo>, now: List<Todo>): List<Todo> {
+    val movedById = moved.associateBy { it.id }
+    return now.filter { it == movedById[it.id] }
+}

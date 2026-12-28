@@ -11,6 +11,10 @@ export const SOURCE_URL = "https://github.com/hafacc/latr";
 export const DELETE_ACCOUNT_WARNING =
   "Latr and Inbox (inbox.hafa.cc) share one account. Deleting it deletes everything either app synced to it: your todos and snooze times, and Inbox's settings, snoozes, scheduled sends and @hafa.cc address. Your mail stays in Gmail.";
 
+/** Shown while the account is being deleted. */
+export const DELETING_ACCOUNT =
+  "Deleting your account. Keep this page open until it's done.";
+
 /** A run of page text, linked when `href` is set: a site path, or a full address such as `mailto:` or `https:`. */
 export interface TextPart {
   text: string;

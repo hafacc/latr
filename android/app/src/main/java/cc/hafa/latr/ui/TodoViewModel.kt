@@ -3,6 +3,7 @@ package cc.hafa.latr.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import cc.hafa.latr.data.LeavingStep
 import cc.hafa.latr.data.SignOutResult
 import cc.hafa.latr.data.SnoozeStatsStore
 import cc.hafa.latr.data.SnoozeUndo
@@ -43,6 +44,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -431,6 +433,9 @@ class TodoViewModel(
 
     suspend fun loadGlobalPicks(): List<Long>? = snoozeStatsStore.fetchGlobalPicks()
 
+    /** The sign-out or account deletion running now; it goes on when this screen closes. */
+    val leaving: StateFlow<LeavingStep?> = storeHolder.leaving
+
     // True while a sign-out is held back by changes that haven't reached the account.
     private val _signOutPending = MutableStateFlow(false)
     val signOutPending: StateFlow<Boolean> = _signOutPending
@@ -449,12 +454,12 @@ class TodoViewModel(
     }
 
     // The account's store is no longer live: an undo armed while leaving would write its todos to this device.
-    private suspend fun accountLeft() {
+    private suspend fun accountLeft() = withContext(Dispatchers.Main.immediate) {
         dismissUndo()
         snoozeStatsStore.detach()
     }
 
-    /** [keep] leaves the account's todos and learned snooze counts on this device. */
+    /** [keep] leaves the account's todos and learned snooze counts on this device. [onResult] isn't called when the account is already being left. */
     fun deleteAccount(keep: Boolean, onResult: (Result<Unit>) -> Unit = {}) {
         dismissUndo()
         viewModelScope.launch {
@@ -462,10 +467,9 @@ class TodoViewModel(
             val result = storeHolder.deleteAccount(
                 keep = keep,
                 counts = snoozeStatsStore.sharedCounts(),
-                keepCounts = { snoozeStatsStore.keepCounts(it) },
                 beforeTerminate = ::accountLeft,
             )
-            onResult(result)
+            if (result != null) onResult(result)
         }
     }
 

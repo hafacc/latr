@@ -8,7 +8,7 @@ import {
 import {
   collection,
   doc,
-  getDocs,
+  getDocsFromServer,
   waitForPendingWrites,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
@@ -34,6 +34,10 @@ import {
 
 // Set once this build has dropped the copy older builds left on the device while signed in.
 const MOVED_KEY = "latr:local-moved:v1";
+// The account whose todos deleting it kept on this device: they stay out of it until a new sign-in.
+const KEPT_FROM_KEY = "latr:kept-from:v1";
+// Held by the one tab moving this device's todos into the account.
+const MOVE_LOCK = "latr:move";
 const SIGN_OUT_WAIT_MS = 3_000;
 // Longer than the 300 s inbox gives `deleteAccount` on the server.
 const DELETE_TIMEOUT_MS = 330_000;
@@ -45,6 +49,17 @@ const EMULATOR_CREDENTIAL = GoogleAuthProvider.credential(
     email_verified: true,
   }),
 );
+
+/** An account's todos and snooze counts, to keep on the device once it is deleted. */
+type AccountCopy = {
+  uid: string;
+  todos: Todo[];
+  counts: DevicePartition;
+};
+
+function askToStay(event: BeforeUnloadEvent): void {
+  event.preventDefault();
+}
 
 /** Owns the live [TodoStore]; swaps it at the auth boundary. Todos move into the account on [signIn] and leave the device on [signOut]; [deleteAccount] can move them back. */
 export class TodoStoreHolder {
@@ -58,12 +73,12 @@ export class TodoStoreHolder {
   private user: User | null = null;
   // Firebase asks the server about a saved sign-in before it says who is signed in.
   private userKnown = !firebaseConfigured();
+  // Nothing moves into the account while either is true.
+  private leaving = false;
+  private deleting = false;
+  private moving: { done: Promise<void>; stop: AbortController } | null = null;
   // What a failed delete meant to keep, only in memory: the server may have deleted the account all the same.
-  private kept: {
-    uid: string;
-    todos: Todo[];
-    counts: DevicePartition;
-  } | null = null;
+  private kept: AccountCopy | null = null;
 
   constructor() {
     this.setup();
@@ -77,9 +92,15 @@ export class TodoStoreHolder {
         const prevUid = this.user?.uid ?? null;
         this.user = u;
         this.dropStaleLocalCopy(u !== null);
-        if (u && u.uid !== prevUid) this.swapToFirestore(u.uid);
+        if (u && u.uid !== prevUid) {
+          this.swapToFirestore(u.uid);
+          this.finishMove();
+        }
         // Also how a sign-out made in another tab reaches this one.
-        else if (!u && prevUid !== null) void this.leaveAccount();
+        else if (!u && prevUid !== null) {
+          if (!this.leaving) this.keepHeldCopy();
+          void this.leaveAccount();
+        }
         this.userKnown = true;
         this.emit();
       });
@@ -93,6 +114,11 @@ export class TodoStoreHolder {
   /** Whether the todos to show are known: whose they are, and that they have been read. */
   isLoaded(): boolean {
     return this.userKnown && this.currentStore.isLoaded();
+  }
+
+  /** Whether a delete of the account is running, during which it can't be signed out of or deleted again. */
+  isDeletingAccount(): boolean {
+    return this.deleting;
   }
 
   getUser(): User | null {
@@ -117,6 +143,7 @@ export class TodoStoreHolder {
     if (!firebaseConfigured()) {
       throw new Error("firebase not configured");
     }
+    this.refuseWhileDeleting();
     let credential: OAuthCredential;
     try {
       credential = usesEmulators()
@@ -127,17 +154,10 @@ export class TodoStoreHolder {
       if (e instanceof SignInCanceled) return;
       throw e;
     }
+    this.setKeptFrom(null);
+    this.leaving = false;
     const { uid } = (await signInWithCredential(auth(), credential)).user;
-    try {
-      await this.mergeLocalIntoFirestore(uid);
-    } finally {
-      // Runs even if the todo merge failed: the user is still signed in.
-      try {
-        await this.snoozeStats.pushToRemote(uid);
-      } catch (e) {
-        console.error("snooze-stats sign-in push failed", e);
-      }
-    }
+    await this.moveIntoAccount(uid);
   }
 
   /**
@@ -146,49 +166,100 @@ export class TodoStoreHolder {
    * wait; [force] signs out anyway and drops them.
    */
   async signOut(force = false): Promise<"done" | "pending"> {
-    if (this.firestoreStore && !force && !(await this.writesSent())) {
-      return "pending";
-    } else {
-      await auth().signOut();
-      await this.leaveAccount();
-      return "done";
+    this.refuseWhileDeleting();
+    this.leaving = true;
+    try {
+      if (this.firestoreStore && !force && !(await this.writesSent())) {
+        return "pending";
+      } else {
+        await auth().signOut();
+        this.kept = null;
+        await this.leaveAccount();
+        return "done";
+      }
+    } finally {
+      this.leaving = false;
+      this.finishMove();
     }
   }
 
   /** Delete the whole account, inbox's mail data included, through inbox's `deleteAccount`, then sign out. [keep] first moves the todos and snooze counts back onto this device. */
   async deleteAccount(keep: boolean): Promise<void> {
     if (!this.user) return;
+    this.refuseWhileDeleting();
+    if (this.leaving) throw new Error("signing out");
     const { uid } = this.user;
-    // Read before the delete but written only after it, so a failed delete leaves nothing of the account on the device.
-    if (keep) {
-      if (!this.firestoreStore) throw new Error("no account todos to keep");
-      const earlier = this.kept?.uid === uid ? this.kept : null;
-      const counts = this.snoozeStats.getShared();
-      this.kept = {
-        uid,
-        todos: todosToKeep(
-          earlier?.todos ?? [],
-          await this.firestoreStore.readAccount(),
-        ),
-        counts: earlier && isEmptyPartition(counts) ? earlier.counts : counts,
-      };
+    this.setDeleting(true);
+    // The copy to keep is only in memory until the server answers.
+    if (keep) globalThis.window?.addEventListener("beforeunload", askToStay);
+    try {
+      await this.deleteAccountOf(uid, keep);
+    } finally {
+      globalThis.window?.removeEventListener("beforeunload", askToStay);
+      this.setDeleting(false);
+      if (this.user === null) this.keepHeldCopy();
     }
+  }
+
+  /** Puts a failed delete's copy on the device when the user is gone without signing out: the delete may have finished, its answer lost. */
+  private keepHeldCopy(): void {
+    if (this.kept === null || this.deleting) return;
+    const copy = this.kept;
+    this.kept = null;
+    void this.keepOnDevice(copy);
+  }
+
+  private refuseWhileDeleting(): void {
+    if (this.deleting) throw new Error("the account is being deleted");
+  }
+
+  private setDeleting(deleting: boolean): void {
+    this.deleting = deleting;
+    this.emit();
+  }
+
+  private async deleteAccountOf(uid: string, keep: boolean): Promise<void> {
+    // Read before the delete but written only after it, so a failed delete leaves nothing of the account on the device.
+    const copy = keep ? await this.copyAccount(uid) : null;
+    if (copy) this.kept = copy;
     await httpsCallable(functions(), "deleteAccount", {
       timeout: DELETE_TIMEOUT_MS,
     })();
-    if (keep && this.kept) {
-      this.localStore.replaceAll(this.kept.todos);
-      this.snoozeStats.keepLocally(this.kept.counts);
-    } else {
-      this.localStore.clear();
-    }
+    if (copy) await this.keepOnDevice(copy);
+    else this.localStore.clear();
     this.kept = null;
     await auth().signOut();
     await this.leaveAccount();
   }
 
-  /** Reattach the Firestore snapshot listener (after tab wake / online). */
+  /** The account's todos and snooze counts, with those of an earlier failed delete it no longer has. */
+  private async copyAccount(uid: string): Promise<AccountCopy> {
+    if (!this.firestoreStore) throw new Error("no account todos to keep");
+    const earlier = this.kept?.uid === uid ? this.kept : null;
+    const counts = this.snoozeStats.getShared();
+    return {
+      uid,
+      todos: todosToKeep(
+        earlier?.todos ?? [],
+        await this.firestoreStore.readAccount(),
+      ),
+      counts: earlier && isEmptyPartition(counts) ? earlier.counts : counts,
+    };
+  }
+
+  private async keepOnDevice({
+    uid,
+    todos,
+    counts,
+  }: AccountCopy): Promise<void> {
+    this.setKeptFrom(uid);
+    await this.localStore.apply(todos, []);
+    this.snoozeStats.keepLocally(counts);
+  }
+
+  /** Reattach the Firestore snapshot listener (after tab wake / online), and finish a move cut short. */
   reattach(): void {
+    this.finishMove();
     this.firestoreStore?.reattach();
     this.snoozeStats.reattach();
   }
@@ -264,9 +335,8 @@ export class TodoStoreHolder {
   // Listeners must be gone before the Firestore instance they hang off is ended.
   private async leaveAccount(): Promise<void> {
     this.user = null;
-    this.kept = null;
-    // Another tab may have changed the saved todos since this one read them.
-    this.localStore.flush();
+    this.moving?.stop.abort();
+    this.moving = null;
     this.localStore.hydrate();
     this.swapToLocal();
     try {
@@ -286,22 +356,115 @@ export class TodoStoreHolder {
     }
   }
 
-  /** Publish local edits and pending deletes; see [planMerge]. */
-  private async mergeLocalIntoFirestore(uid: string): Promise<void> {
+  private setKeptFrom(uid: string | null): void {
+    try {
+      if (uid === null) localStorage.removeItem(KEPT_FROM_KEY);
+      else localStorage.setItem(KEPT_FROM_KEY, uid);
+    } catch {
+      // best-effort
+    }
+  }
+
+  private keptFrom(): string | null {
+    try {
+      return localStorage.getItem(KEPT_FROM_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Moves todos still on the device while signed in, left by a sign-in that was cut short. */
+  private finishMove(): void {
+    if (this.user === null || this.leaving || this.deleting) return;
+    if (this.keptFrom() === this.user.uid) return;
+    if (this.localStore.getWithTombstones().length === 0) return;
+    this.moveIntoAccount(this.user.uid).catch((e) =>
+      console.error("moving this device's todos failed", e),
+    );
+  }
+
+  /** Moves this device's todos and snooze counts into the account, one tab at a time. */
+  private moveIntoAccount(uid: string): Promise<void> {
+    if (this.moving) return this.moving.done;
+    const stop = new AbortController();
+    const mayForget = () => !stop.signal.aborted && this.keptFrom() !== uid;
+    const mayMove = () => mayForget() && !this.leaving && !this.deleting;
+    const moving = {
+      stop,
+      done: this.moveLocked(uid, mayMove, mayForget, stop.signal).finally(
+        () => {
+          if (this.moving === moving) this.moving = null;
+        },
+      ),
+    };
+    this.moving = moving;
+    return moving.done;
+  }
+
+  private async moveLocked(
+    uid: string,
+    mayMove: () => boolean,
+    mayForget: () => boolean,
+    stopped: AbortSignal,
+  ): Promise<void> {
+    // Writes waiting on a Firestore instance that has ended never settle, which would hold the lock for good.
+    const left = new Promise<void>((resolve) =>
+      stopped.addEventListener("abort", () => resolve()),
+    );
+    const move = async () => {
+      try {
+        await Promise.race([
+          this.mergeLocalIntoFirestore(uid, mayMove, mayForget),
+          left,
+        ]);
+      } finally {
+        // Runs even if the todo merge failed: the user is still signed in.
+        try {
+          if (mayMove()) {
+            await Promise.race([this.snoozeStats.pushToRemote(uid), left]);
+          }
+        } catch (e) {
+          console.error("snooze-stats sign-in push failed", e);
+        }
+      }
+    };
+    const locks = globalThis.navigator?.locks;
+    if (locks) await locks.request(MOVE_LOCK, move);
+    else await move();
+  }
+
+  /** Moves the saved todos and pending deletes into the account, repeating for any another tab saves meanwhile; see [planMerge]. */
+  private async mergeLocalIntoFirestore(
+    uid: string,
+    mayMove: () => boolean,
+    mayForget: () => boolean,
+  ): Promise<void> {
     const col = collection(db(), "users", uid, "todos");
-    const local = this.localStore.getWithTombstones();
-    // Unfiltered, unlike the live listener: the plan needs to see the tombstones.
-    const remoteSnap = await getDocs(col);
-    const remoteById = new Map<string, Todo>(
-      todosFromDocs(remoteSnap.docs).map((todo) => [todo.id, todo]),
-    );
-    const { toPush } = planMerge(local, remoteById);
-    await mergeDocs(
-      toPush.map((todo) => ({
-        ref: doc(col, todo.id),
-        fields: toFirestoreFields(todo),
-      })),
-    );
-    this.localStore.clear();
+    const pushedIds = new Set<string>();
+    let local = this.localStore.getWithTombstones();
+    while (local.length > 0 && mayMove()) {
+      // Unfiltered, unlike the live listener: the plan needs to see the tombstones. Never from the cache, which may be old.
+      const remoteSnap = await getDocsFromServer(col);
+      if (!mayMove()) return;
+      const remoteById = new Map<string, Todo>(
+        todosFromDocs(remoteSnap.docs).map((todo) => [todo.id, todo]),
+      );
+      const planned = new Set(planMerge(local, remoteById).toPush);
+      // Typing leaves modifiedAt alone, so a row changed since its push can look no newer.
+      const toPush = local.filter(
+        (todo) => planned.has(todo) || pushedIds.has(todo.id),
+      );
+      for (const todo of toPush) pushedIds.add(todo.id);
+      await mergeDocs(
+        toPush.map((todo) => ({
+          ref: doc(col, todo.id),
+          fields: toFirestoreFields(todo),
+        })),
+      );
+      // Even while signing out: they are in the account now, and left here the next sign-in would take them.
+      if (!mayForget()) return;
+      this.localStore.forget(local);
+      local = this.localStore.getWithTombstones();
+    }
   }
 }

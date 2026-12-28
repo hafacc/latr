@@ -10,6 +10,7 @@ import cc.hafa.latr.notify.Devices
 import cc.hafa.latr.notify.Notifier
 import cc.hafa.latr.notify.SnoozeAlarm
 import cc.hafa.latr.ui.auth.AuthManager
+import cc.hafa.latr.util.networkGained
 import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -48,8 +49,10 @@ class LatrApplication : Application() {
             userPreferences,
             authManager,
             applicationScope,
+            networkGained = networkGained(this),
             beforeSignOut = ::forgetDevice,
             onSignOutHeld = ::registerDevice,
+            keepCounts = { snoozeStatsStore.keepCounts(it) },
             afterLeaving = ::resetReminders,
         )
     }

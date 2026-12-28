@@ -53,6 +53,15 @@ export function upsert(todos: readonly Todo[], put: readonly Todo[]): Todo[] {
   return [...put.filter((t) => !existing.has(t.id)), ...updated];
 }
 
+/** `rows` with each change by id made: its row put in place (on top when new), or removed for null. */
+function withChanges(
+  rows: readonly Todo[],
+  changes: ReadonlyMap<string, Todo | null>,
+): Todo[] {
+  const put = [...changes.values()].filter((row) => row !== null);
+  return upsert(rows, put).filter((row) => changes.get(row.id) !== null);
+}
+
 export interface TodoStore {
   getTodos(): Todo[];
   isSyncing(): boolean;
@@ -105,10 +114,32 @@ abstract class BaseTodoStore implements TodoStore {
   abstract dispose(): void;
 }
 
+/** A saved row with every field present and valid, whatever build wrote it. */
+function readSaved(todo: Todo): Todo {
+  return {
+    ...todo,
+    state: readState(todo.state),
+    // A missing `deleted` would reach Firestore as undefined, which it rejects.
+    deleted: todo.deleted === true,
+    position: readPosition(todo.position),
+    repeat: readRepeat(todo.repeat),
+    repeatSpawned: todo.repeatSpawned === true,
+    occurrence: readOccurrence(todo.occurrence),
+    // JSON.parse leaves serverModifiedAt as a {seconds, nanoseconds}
+    // plain object; rehydrate it so the type signature isn't a lie.
+    serverModifiedAt: rehydrateTimestamp(todo.serverModifiedAt),
+  };
+}
+
+/** The device's own todos: one copy in localStorage shared by every tab, each change saved at once onto its latest version. */
 export class LocalTodoStore extends BaseTodoStore {
-  private persistTimer: ReturnType<typeof setTimeout> | null = null;
-  // Deletes made while signed out; the sign-in merge pushes them up, then clears them.
-  private tombstones: Todo[] = [];
+  // Every row, deletes made while signed out included; `todos` holds the live ones.
+  private rows: Todo[] = [];
+  // The saved text `rows` was last read from or written as.
+  private savedText: string | null = null;
+  // Changes localStorage refused, by id (null: row removed), kept over whatever is read later.
+  private unsaved = new Map<string, Todo | null>();
+  private onStorage: ((event: StorageEvent) => void) | null = null;
 
   isSyncing(): boolean {
     return false;
@@ -118,143 +149,143 @@ export class LocalTodoStore extends BaseTodoStore {
     return true;
   }
 
-  /** Read from localStorage. Not called from the constructor so SSR and first client render agree (hydration). */
+  /** Read from localStorage and follow other tabs' changes. Not called from the constructor so SSR and first client render agree (hydration). */
   hydrate(): void {
-    try {
-      const raw =
-        typeof window !== "undefined"
-          ? localStorage.getItem(STORAGE_KEY)
-          : null;
-      const parsed: Todo[] = raw ? JSON.parse(raw) : [];
-      const normalized = parsed.map((t) => ({
-        ...t,
-        state: readState(t.state),
-        // A missing `deleted` would reach Firestore as undefined, which it rejects.
-        deleted: t.deleted === true,
-        position: readPosition(t.position),
-        repeat: readRepeat(t.repeat),
-        repeatSpawned: t.repeatSpawned === true,
-        occurrence: readOccurrence(t.occurrence),
-        // JSON.parse leaves serverModifiedAt as a {seconds, nanoseconds}
-        // plain object; rehydrate it so the type signature isn't a lie.
-        serverModifiedAt: rehydrateTimestamp(t.serverModifiedAt),
-      }));
-      this.todos = normalized.filter((t) => !t.deleted);
-      this.tombstones = normalized.filter((t) => t.deleted);
-    } catch {
-      this.todos = [];
-      this.tombstones = [];
+    if (typeof window !== "undefined" && this.onStorage === null) {
+      this.onStorage = (event) => {
+        if (event.key === null || event.key === STORAGE_KEY) {
+          this.show(this.latest());
+        }
+      };
+      window.addEventListener("storage", this.onStorage);
     }
-    this.emit();
+    this.show(this.latest());
   }
 
-  /** Live rows plus pending deletes — only the sign-in merge wants both. */
+  /** The latest saved live rows plus pending deletes — only the sign-in merge wants both. */
   getWithTombstones(): Todo[] {
-    return [...this.todos, ...this.tombstones];
+    return this.latest();
   }
 
-  replaceAll(todos: Todo[]): void {
-    this.tombstones = [];
-    this.commit(todos);
+  /** Removes `moved`, rows now in the account, except any changed since they were read. */
+  forget(moved: readonly Todo[]): void {
+    const movedById = new Map(
+      moved.map((todo) => [todo.id, JSON.stringify(todo)]),
+    );
+    const unchanged = this.latest().filter(
+      (todo) => movedById.get(todo.id) === JSON.stringify(todo),
+    );
+    this.save(unchanged.map((todo) => [todo.id, null]));
   }
 
-  /** Empties the store and its saved copy at once, so a later [hydrate] can't bring rows back. */
+  /** Empties the store and its saved copy. */
   clear(): void {
-    this.replaceAll([]);
+    this.unsaved.clear();
+    this.savedText = null;
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch {
       // best-effort
     }
+    this.show([]);
   }
 
   async insert(todo: Todo): Promise<void> {
-    this.commit([todo, ...this.todos]);
+    this.put([todo]);
   }
 
+  /** Saves `todo`, unless another tab has deleted it. */
   async update(todo: Todo): Promise<void> {
-    this.commit(this.todos.map((t) => (t.id === todo.id ? todo : t)));
+    if (this.liveIds().has(todo.id)) this.put([todo]);
   }
 
   async delete(todo: Todo): Promise<void> {
-    this.tombstone([todo]);
-    this.commit(this.todos.filter((t) => t.id !== todo.id));
+    this.put(this.tombstones([todo]));
   }
 
   async apply(put: Todo[], remove: Todo[]): Promise<void> {
-    const removedIds = new Set(remove.map((t) => t.id));
-    this.tombstone(remove);
-    this.commit(upsert(this.todos, put).filter((t) => !removedIds.has(t.id)));
+    this.put([...put, ...this.tombstones(remove)]);
   }
 
   clearAllDone(): Todo[] {
-    const done = this.todos.filter((t) => t.state === "DONE");
-    if (done.length === 0) return [];
-    this.tombstone(done);
-    this.commit(this.todos.filter((t) => t.state !== "DONE"));
+    const done = this.latest().filter(
+      (todo) => !todo.deleted && todo.state === "DONE",
+    );
+    if (done.length > 0) this.put(this.tombstones(done));
     return done;
   }
 
   async restoreMany(todos: Todo[]): Promise<void> {
-    if (todos.length === 0) return;
-    const restoredIds = new Set(todos.map((t) => t.id));
-    const existing = new Set(this.todos.map((t) => t.id));
-    const restored = todos
-      .filter((t) => !existing.has(t.id))
-      .map((t) => ({ ...t, deleted: false }));
-    // Commit unconditionally: dropping the tombstones has to reach localStorage
-    // even when the rows are somehow still live and there's nothing to re-add.
-    this.tombstones = this.tombstones.filter((t) => !restoredIds.has(t.id));
-    this.commit([...restored, ...this.todos]);
+    const live = this.liveIds();
+    this.put(
+      todos
+        .filter((todo) => !live.has(todo.id))
+        .map((todo) => ({ ...todo, deleted: false })),
+    );
   }
 
   dispose(): void {
-    if (this.persistTimer) {
-      clearTimeout(this.persistTimer);
-      this.persistTimer = null;
-      // Flush the pending write so we don't lose the latest state.
-      if (typeof window !== "undefined") {
-        localStorage.setItem(STORAGE_KEY, this.persisted());
-      }
+    if (this.onStorage !== null) {
+      window.removeEventListener("storage", this.onStorage);
+      this.onStorage = null;
     }
     this.clearListeners();
   }
 
   // modifiedAt so the merge can last-write-wins this against a remote edit.
-  private tombstone(todos: Todo[]): void {
-    const ids = new Set(todos.map((t) => t.id));
-    this.tombstones = [
-      ...this.tombstones.filter((t) => !ids.has(t.id)),
-      ...todos.map((t) => ({ ...t, deleted: true, modifiedAt: Date.now() })),
-    ];
+  private tombstones(todos: readonly Todo[]): Todo[] {
+    const modifiedAt = Date.now();
+    return todos.map((todo) => ({ ...todo, deleted: true, modifiedAt }));
   }
 
-  private commit(next: Todo[]): void {
-    this.todos = next;
-    this.schedulePersist();
-    this.emit();
+  private liveIds(): Set<string> {
+    return new Set(
+      this.latest()
+        .filter((todo) => !todo.deleted)
+        .map((todo) => todo.id),
+    );
   }
 
-  private persisted(): string {
-    return JSON.stringify([...this.todos, ...this.tombstones]);
-  }
-
-  /** Saves now what [schedulePersist] would save shortly. */
-  flush(): void {
-    if (this.persistTimer) {
-      clearTimeout(this.persistTimer);
-      this.persistTimer = null;
-      localStorage.setItem(STORAGE_KEY, this.persisted());
+  /** Every row as last saved by any tab, with this tab's unsaved changes; the rows in memory when nothing newer can be read. */
+  private latest(): Todo[] {
+    try {
+      const text = localStorage.getItem(STORAGE_KEY);
+      if (text === this.savedText) return this.rows;
+      const saved: Todo[] = text ? JSON.parse(text) : [];
+      const rows = reuseTodos(
+        this.rows,
+        withChanges(saved.map(readSaved), this.unsaved),
+      );
+      this.savedText = text;
+      this.rows = rows;
+      return rows;
+    } catch {
+      return this.rows;
     }
   }
 
-  private schedulePersist(): void {
-    if (typeof window === "undefined") return;
-    if (this.persistTimer) clearTimeout(this.persistTimer);
-    this.persistTimer = setTimeout(() => {
-      localStorage.setItem(STORAGE_KEY, this.persisted());
-      this.persistTimer = null;
-    }, 100);
+  private put(todos: readonly Todo[]): void {
+    this.save(todos.map((todo) => [todo.id, todo]));
+  }
+
+  private save(changes: readonly (readonly [string, Todo | null])[]): void {
+    const rows = withChanges(this.latest(), new Map(changes));
+    for (const [id, row] of changes) this.unsaved.set(id, row);
+    try {
+      const text = JSON.stringify(rows);
+      localStorage.setItem(STORAGE_KEY, text);
+      this.savedText = text;
+      this.unsaved.clear();
+    } catch {
+      // `unsaved` goes out with the next save that works.
+    }
+    this.show(rows);
+  }
+
+  private show(rows: Todo[]): void {
+    this.rows = rows;
+    this.todos = rows.filter((todo) => !todo.deleted);
+    this.emit();
   }
 }
 
