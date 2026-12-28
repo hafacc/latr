@@ -5,6 +5,8 @@ import cc.hafa.latr.data.TodoState
 import cc.hafa.latr.util.InlineStyle
 import cc.hafa.latr.util.LocalDateTimeUtil
 import cc.hafa.latr.util.Position
+import cc.hafa.latr.util.Tags
+import cc.hafa.latr.util.TextMemo
 import java.time.ZoneId
 
 /** The lists: search covers every todo, so there is no list of them all. */
@@ -69,6 +71,18 @@ class HeldPlace {
     }
 }
 
+// A todo's text as search matches it: no style markers, in lower case.
+private val searchTexts = TextMemo { InlineStyle.plain(it).lowercase() }
+
+/** Work out ahead, off the main thread, what sorting, grouping and searching [todos] reads from each. */
+fun prepareLists(todos: List<Todo>) {
+    for (todo in todos) {
+        Tags.prepare(todo.text)
+        searchTexts[todo.text]
+        todo.activeKey()
+    }
+}
+
 /**
  * Pure filter+sort+search; ACTIVE floats pinned, SNOOZED goes by snooze time, then every list by
  * [listKey] newest first; a null [filter] keeps every todo, as search does. A query re-ranks by
@@ -119,7 +133,7 @@ fun List<Todo>.filterAndSort(
                     }
             sorted
                 .map { todo ->
-                    val todoTextLower = InlineStyle.plain(todo.text).lowercase()
+                    val todoTextLower = searchTexts[todo.text]
                     val matchCount = searchPatterns.count { pattern ->
                         pattern.containsMatchIn(todoTextLower)
                     }

@@ -9,14 +9,16 @@ import {
   setDoc,
   Timestamp,
   where,
-  writeBatch,
 } from "firebase/firestore";
+import { BATCH_WRITES, mergeDocs } from "./batches";
 import { db } from "./firebase";
 import { readPosition } from "./position";
 import { readRepeat } from "./repeat";
 import {
   readOccurrence,
   readState,
+  reuseTodos,
+  sameTodo,
   type Todo,
   todosFromDocs,
   toFirestoreFields,
@@ -54,11 +56,13 @@ export function upsert(todos: readonly Todo[], put: readonly Todo[]): Todo[] {
 export interface TodoStore {
   getTodos(): Todo[];
   isSyncing(): boolean;
+  /** Whether its todos have been read; until then it has none to show, which says nothing about how many there are. */
+  isLoaded(): boolean;
   subscribe(listener: () => void): () => void;
   insert(todo: Todo): Promise<void>;
   update(todo: Todo): Promise<void>;
   delete(todo: Todo): Promise<void>;
-  /** Saves `put` (inserting rows it doesn't have) and deletes `remove`, as one write. */
+  /** Saves `put` (inserting rows it doesn't have) and deletes `remove`; many at once go in several writes. */
   apply(put: Todo[], remove: Todo[]): Promise<void>;
   /** Deletes every done todo and returns them at once, without waiting for the save. */
   clearAllDone(): Todo[];
@@ -75,6 +79,7 @@ abstract class BaseTodoStore implements TodoStore {
   }
 
   abstract isSyncing(): boolean;
+  abstract isLoaded(): boolean;
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -107,6 +112,10 @@ export class LocalTodoStore extends BaseTodoStore {
 
   isSyncing(): boolean {
     return false;
+  }
+
+  isLoaded(): boolean {
+    return true;
   }
 
   /** Read from localStorage. Not called from the constructor so SSR and first client render agree (hydration). */
@@ -249,6 +258,11 @@ export class LocalTodoStore extends BaseTodoStore {
   }
 }
 
+// Written with set/merge (not update) so a missing doc doesn't abort its batch.
+function tombstoneFields(): Record<string, unknown> {
+  return { deleted: true, text: "", modifiedAt: Date.now() };
+}
+
 /** Firestore-backed store; the snapshot listener is the sole source of truth. Deletes write tombstones, filtered out server-side. */
 export class FirestoreTodoStore extends BaseTodoStore {
   private readonly col: CollectionReference;
@@ -257,8 +271,13 @@ export class FirestoreTodoStore extends BaseTodoStore {
   // connection. Flips back to true if the stream drops (e.g. tab backgrounded
   // long enough for the WebChannel to close) until we reconnect.
   private fromCache = true;
+  private loaded = false;
   private retryAttempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  // The live todos as the last snapshot had them.
+  private read: Todo[] = [];
+  // What changes saved in several batches make of each todo (null: deleted), shown over snapshots holding only part of them until every one of the todo's `saves` is done.
+  private landing = new Map<string, { todo: Todo | null; saves: number }>();
 
   constructor(uid: string) {
     super();
@@ -268,6 +287,10 @@ export class FirestoreTodoStore extends BaseTodoStore {
 
   isSyncing(): boolean {
     return this.fromCache;
+  }
+
+  isLoaded(): boolean {
+    return this.loaded;
   }
 
   /** Retry now instead of waiting out backoff — called on tab-wake / online. */
@@ -287,6 +310,7 @@ export class FirestoreTodoStore extends BaseTodoStore {
 
   async insert(todo: Todo): Promise<void> {
     this.todos = [todo, ...this.todos];
+    this.expect(todo.id, todo);
     this.emit();
     await setDoc(doc(this.col, todo.id), this.withServerTs(todo), {
       merge: true,
@@ -301,6 +325,7 @@ export class FirestoreTodoStore extends BaseTodoStore {
       this.todos = next;
       this.emit();
     }
+    this.expect(todo.id, todo);
     await setDoc(doc(this.col, todo.id), this.withServerTs(todo), {
       merge: true,
     });
@@ -308,22 +333,23 @@ export class FirestoreTodoStore extends BaseTodoStore {
 
   async delete(todo: Todo): Promise<void> {
     this.todos = this.todos.filter((t) => t.id !== todo.id);
+    this.expect(todo.id, null);
     this.emit();
-    await setDoc(doc(this.col, todo.id), this.tombstone(), { merge: true });
+    await setDoc(
+      doc(this.col, todo.id),
+      { ...tombstoneFields(), serverModifiedAt: serverTimestamp() },
+      { merge: true },
+    );
   }
 
   async apply(put: Todo[], remove: Todo[]): Promise<void> {
     const removedIds = new Set(remove.map((t) => t.id));
     this.todos = upsert(this.todos, put).filter((t) => !removedIds.has(t.id));
     this.emit();
-    const batch = writeBatch(db());
-    for (const t of put) {
-      batch.set(doc(this.col, t.id), this.withServerTs(t), { merge: true });
-    }
-    for (const t of remove) {
-      batch.set(doc(this.col, t.id), this.tombstone(), { merge: true });
-    }
-    await batch.commit();
+    await this.saveMany([
+      ...put.map((t) => [t.id, t] as const),
+      ...remove.map((t) => [t.id, null] as const),
+    ]);
   }
 
   clearAllDone(): Todo[] {
@@ -331,13 +357,9 @@ export class FirestoreTodoStore extends BaseTodoStore {
     if (done.length === 0) return [];
     this.todos = this.todos.filter((t) => t.state !== "DONE");
     this.emit();
-    const batch = writeBatch(db());
-    for (const t of done) {
-      batch.set(doc(this.col, t.id), this.tombstone(), { merge: true });
-    }
-    void batch
-      .commit()
-      .catch((error) => console.error("clearing done todos failed", error));
+    void this.saveMany(done.map((t) => [t.id, null])).catch((error) =>
+      console.error("clearing done todos failed", error),
+    );
     return done;
   }
 
@@ -350,11 +372,7 @@ export class FirestoreTodoStore extends BaseTodoStore {
       this.todos = [...additions, ...this.todos];
       this.emit();
     }
-    const batch = writeBatch(db());
-    for (const t of restored) {
-      batch.set(doc(this.col, t.id), this.withServerTs(t), { merge: true });
-    }
-    await batch.commit();
+    await this.saveMany(restored.map((t) => [t.id, t]));
   }
 
   dispose(): void {
@@ -381,8 +399,19 @@ export class FirestoreTodoStore extends BaseTodoStore {
       (snap) => {
         // A server-confirmed emission means the listener is healthy again.
         if (!snap.metadata.fromCache) this.retryAttempt = 0;
-        this.todos = todosFromDocs(snap.docs);
-        this.fromCache = snap.metadata.fromCache;
+        this.read = todosFromDocs(snap.docs);
+        const todos = reuseTodos(this.todos, this.withLanding());
+        const { fromCache } = snap.metadata;
+        if (
+          this.loaded &&
+          todos === this.todos &&
+          fromCache === this.fromCache
+        ) {
+          return;
+        }
+        this.loaded = true;
+        this.todos = todos;
+        this.fromCache = fromCache;
         this.emit();
       },
       (err) => {
@@ -394,6 +423,68 @@ export class FirestoreTodoStore extends BaseTodoStore {
         this.scheduleReattach();
       },
     );
+  }
+
+  /** Saves each todo by id (null: deletes it), in as many batches as it takes. */
+  private async saveMany(
+    changes: readonly (readonly [string, Todo | null])[],
+  ): Promise<void> {
+    const several = changes.length > BATCH_WRITES;
+    for (const [id, todo] of changes) this.expect(id, todo, several);
+    try {
+      await mergeDocs(
+        changes.map(([id, todo]) => ({
+          ref: doc(this.col, id),
+          fields: todo ? toFirestoreFields(todo) : tombstoneFields(),
+        })),
+      );
+    } finally {
+      if (several) this.settle(changes.map(([id]) => id));
+    }
+  }
+
+  /** Ends one several-batch save of each todo; those with no other under way show as last read again. */
+  private settle(ids: readonly string[]): void {
+    for (const id of ids) {
+      const entry = this.landing.get(id);
+      if (entry === undefined) continue;
+      if (entry.saves > 1) {
+        this.landing.set(id, { ...entry, saves: entry.saves - 1 });
+      } else {
+        this.landing.delete(id);
+      }
+    }
+    const todos = reuseTodos(this.todos, this.withLanding());
+    if (todos === this.todos) return;
+    this.todos = todos;
+    this.emit();
+  }
+
+  /** Notes what a write makes of a todo while a change in several batches is landing, or when it `starts` one. */
+  private expect(id: string, todo: Todo | null, starts = false): void {
+    const saves = this.landing.get(id)?.saves ?? 0;
+    if (starts || saves > 0) {
+      this.landing.set(id, { todo, saves: starts ? saves + 1 : saves });
+    }
+  }
+
+  /** The todos last read, with what is still landing in place. */
+  private withLanding(): Todo[] {
+    if (this.landing.size === 0) return this.read;
+    const readById = new Map(this.read.map((todo) => [todo.id, todo]));
+    for (const [id, { todo: expected }] of this.landing) {
+      const found = readById.get(id);
+      const landed =
+        expected !== null &&
+        found !== undefined &&
+        sameTodo(found, {
+          ...expected,
+          serverModifiedAt: found.serverModifiedAt,
+        });
+      if (expected === null) readById.delete(id);
+      else if (!landed) readById.set(id, expected);
+    }
+    return [...readById.values()];
   }
 
   private scheduleReattach(): void {
@@ -412,16 +503,6 @@ export class FirestoreTodoStore extends BaseTodoStore {
   private withServerTs(todo: Todo): Record<string, unknown> {
     return {
       ...toFirestoreFields(todo),
-      serverModifiedAt: serverTimestamp(),
-    };
-  }
-
-  // set/merge (not update) so a missing doc doesn't abort the batch.
-  private tombstone(): Record<string, unknown> {
-    return {
-      deleted: true,
-      text: "",
-      modifiedAt: Date.now(),
       serverModifiedAt: serverTimestamp(),
     };
   }

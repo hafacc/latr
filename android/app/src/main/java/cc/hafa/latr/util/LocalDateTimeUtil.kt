@@ -17,7 +17,9 @@ object LocalDateTimeUtil {
     /** A saved local time in that format; older builds dropped zero seconds and kept fractions. */
     fun withSeconds(isoString: String): String = LocalDateTime.parse(isoString).format(LOCAL_ISO)
 
+    private val parsed = TextMemo { LocalDateTime.parse(it) }
+
     fun toEpochMillis(isoString: String, zone: ZoneId = ZoneId.systemDefault()): Long {
-        return LocalDateTime.parse(isoString).atZone(zone).toInstant().toEpochMilli()
+        return parsed[isoString].atZone(zone).toInstant().toEpochMilli()
     }
 }

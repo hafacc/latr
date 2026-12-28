@@ -7,6 +7,9 @@ export const ROW_MOTION_MS = 200;
 
 const STILL: TransitionConfig = { duration: 0 };
 
+/** The most rows that animate joining or leaving at once; more just appear or go, as animating each would freeze the page. */
+export const MOST_MOVING = 40;
+
 /** Grow a row open (or collapse it): height, with padding, margin and border, and opacity together; still when motion is reduced. */
 export function grow(node: Element): TransitionConfig {
   if (prefersReducedMotion.current) return STILL;
@@ -25,6 +28,7 @@ export function grow(node: Element): TransitionConfig {
 export class ListedRows {
   #now: ReadonlySet<string> | null = null;
   #added: ReadonlySet<string> = new Set();
+  #manyLeft = false;
 
   /** Note the rows listed now, before the list draws them; the first rows listed are its start, not new. */
   note(keys: ReadonlySet<string>): void {
@@ -36,11 +40,11 @@ export class ListedRows {
     ) {
       return;
     }
+    const added = now === null ? [] : [...keys].filter((key) => !now.has(key));
+    const kept = keys.size - added.length;
+    this.#manyLeft = now !== null && now.size - kept > MOST_MOVING;
     // Rows come in during the update this note precedes; after it, a row is only moving.
-    this.#added =
-      now === null
-        ? new Set()
-        : new Set([...keys].filter((key) => !now.has(key)));
+    this.#added = new Set(added.length > MOST_MOVING ? [] : added);
     this.#now = keys;
     queueMicrotask(() => {
       this.#added = new Set();
@@ -53,5 +57,5 @@ export class ListedRows {
 
   /** A row going: it collapses and fades out, unless it is still listed elsewhere. */
   leave = (node: Element, key: string): TransitionConfig =>
-    this.#now?.has(key) ? STILL : grow(node);
+    this.#manyLeft || this.#now?.has(key) ? STILL : grow(node);
 }

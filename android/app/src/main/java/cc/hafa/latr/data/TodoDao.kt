@@ -24,10 +24,7 @@ interface TodoDao {
     @Insert
     suspend fun insert(todo: Todo)
 
-    /** Restore has to overwrite the row's tombstone, not insert beside it. */
-    @Upsert
-    suspend fun upsert(todo: Todo)
-
+    /** Overwrites rows already there, a restored todo's tombstone among them. */
     @Upsert
     suspend fun upsertAll(todos: List<Todo>)
 

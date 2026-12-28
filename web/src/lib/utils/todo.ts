@@ -128,6 +128,38 @@ export function fromFirestore(id: string, data: Record<string, unknown>): Todo {
   };
 }
 
+/** Whether two readings of a todo hold the same fields. */
+export function sameTodo(a: Todo, b: Todo): boolean {
+  const { serverModifiedAt: aServer, repeat: aRepeat, ...aRest } = a;
+  const { serverModifiedAt: bServer, repeat: bRepeat, ...bRest } = b;
+  return (
+    sameFields(aRest, bRest) &&
+    (aServer === bServer ||
+      (aServer !== null && bServer !== null && aServer.isEqual(bServer))) &&
+    (aRepeat === bRepeat ||
+      (aRepeat !== null && bRepeat !== null && sameFields(aRepeat, bRepeat)))
+  );
+}
+
+function sameFields<Fields extends object>(a: Fields, b: Fields): boolean {
+  return (Object.keys(a) as (keyof Fields)[]).every(
+    (field) => a[field] === b[field],
+  );
+}
+
+/** `next`, newly read, keeping the object of each todo in `previous` that hasn't changed, so only changed rows redraw; `previous` itself when nothing has. */
+export function reuseTodos(previous: Todo[], next: readonly Todo[]): Todo[] {
+  const previousById = new Map(previous.map((todo) => [todo.id, todo]));
+  const reused = next.map((todo) => {
+    const before = previousById.get(todo.id);
+    return before && sameTodo(before, todo) ? before : todo;
+  });
+  const unchanged =
+    reused.length === previous.length &&
+    reused.every((todo, index) => todo === previous[index]);
+  return unchanged ? previous : reused;
+}
+
 /** A saved occurrence, or null when it isn't a local `YYYY-MM-DDTHH:mm:ss`. */
 export function readOccurrence(value: unknown): string | null {
   return typeof value === "string" &&

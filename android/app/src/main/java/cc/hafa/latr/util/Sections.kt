@@ -8,6 +8,7 @@ import cc.hafa.latr.util.SnoozeSuggestions.LABEL_LOCALE
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.Month
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.TextStyle
@@ -34,7 +35,11 @@ data class Section<Item>(
 
 private const val EVENING_HOUR = 18
 
-private fun monthName(date: LocalDate): String = date.month.getDisplayName(TextStyle.FULL, LABEL_LOCALE)
+// Looked up once: a name takes longer than the rest of finding a row's section.
+private val MONTH_NAMES = Month.entries.associateWith { it.getDisplayName(TextStyle.FULL, LABEL_LOCALE) }
+private val WEEKDAY_NAMES = DayOfWeek.entries.associateWith { it.getDisplayName(TextStyle.FULL, LABEL_LOCALE) }
+
+private fun monthName(date: LocalDate): String = MONTH_NAMES.getValue(date.month)
 
 private fun monthHead(date: LocalDate, today: LocalDate): SectionHead {
     val key = "month:${date.year}-${date.monthValue}"
@@ -84,7 +89,7 @@ fun futureSection(epoch: Long, now: Long, zone: ZoneId = ZoneId.systemDefault())
         due -> SectionHead("today", "Today")
         distance == 1L -> SectionHead("tomorrow", "Tomorrow")
         date.isBefore(nextWeek) -> {
-            val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, LABEL_LOCALE)
+            val weekday = WEEKDAY_NAMES.getValue(date.dayOfWeek)
             SectionHead("day:$weekday", "This $weekday")
         }
         date.isBefore(nextWeek.plusDays(7)) -> SectionHead("next-week", "Next week")

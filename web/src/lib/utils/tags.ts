@@ -75,6 +75,7 @@ export function countTags(texts: Iterable<string>): TagCounts {
 }
 
 function tagNames(text: string): Set<string> {
+  if (!text.includes("#")) return new Set();
   const seen = new Map<string, string>();
   for (const tag of parseTags(maskWebLinks(text))) {
     const name = text.slice(tag.start + 1, tag.end);
@@ -156,6 +157,7 @@ export function tagKey(name: string): string {
 
 /** The tags in `text` by {@link tagKey}, in tag order, each with its first spelling (without `#`). */
 export function tagSpellings(text: string): Map<string, string> {
+  if (!text.includes("#")) return new Map();
   const spellings = new Map<string, string>();
   for (const tag of parseTags(maskWebLinks(text))) {
     const name = text.slice(tag.start + 1, tag.end);

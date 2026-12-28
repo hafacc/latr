@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Bucket, groupForFilter } from "./group";
+import { type Bucket, firstEntries, groupForFilter } from "./group";
 import { epochToIso, type Todo } from "./todo";
 
 function todo(overrides: Partial<Todo>): Todo {
@@ -129,4 +129,24 @@ describe("groupForFilter — SNOOZED", () => {
     expect(labels["This Saturday"]).toEqual(["thisweek"]);
     expect(labels.May).toEqual(["far"]);
   });
+});
+
+test("the first entries of a list keep each heading's whole count", () => {
+  const now = new Date(2026, 3, 15, 12, 0, 0).getTime();
+  const done = [0, 1, 2, 3].map((days) =>
+    todo({ id: `d${days}`, state: "DONE", modifiedAt: now - days * DAY }),
+  );
+  const buckets = groupForFilter(done, "DONE", now);
+  const ids = (limit: number) =>
+    firstEntries(buckets, limit).flatMap((bucket) =>
+      bucket.entries.map((entry) =>
+        entry.kind === "todo" ? entry.todo.id : entry.key,
+      ),
+    );
+  expect(ids(3)).toEqual(["d0", "d1", "d2"]);
+  expect(ids(99)).toEqual(["d0", "d1", "d2", "d3"]);
+  expect(ids(0)).toEqual([]);
+  expect(firstEntries(buckets, 3).map((bucket) => bucket.todos)).toEqual(
+    buckets.slice(0, 3).map((bucket) => bucket.todos),
+  );
 });

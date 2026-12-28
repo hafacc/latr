@@ -12,20 +12,12 @@ class RoomTodoStore(private val dao: TodoDao) : TodoStore {
 
     override suspend fun writeAll(todos: List<Todo>) = dao.upsertAll(todos)
 
-    override suspend fun delete(todo: Todo) = tombstone(todo)
+    override suspend fun delete(todo: Todo) = dao.update(tombstone(todo))
 
-    override suspend fun clearAllDone(done: List<Todo>) {
-        for (t in done) tombstone(t)
-    }
+    override suspend fun clearAllDone(done: List<Todo>) = dao.upsertAll(done.map(::tombstone))
 
-    override suspend fun restoreMany(todos: List<Todo>) {
-        for (t in todos) dao.upsert(t.copy(deleted = false))
-    }
+    override suspend fun restoreMany(todos: List<Todo>) = dao.upsertAll(todos.map { it.copy(deleted = false) })
 
     // modifiedAt so the merge can last-write-wins this against a remote edit.
-    private suspend fun tombstone(todo: Todo) {
-        dao.update(
-            todo.copy(deleted = true, modifiedAt = System.currentTimeMillis()),
-        )
-    }
+    private fun tombstone(todo: Todo): Todo = todo.copy(deleted = true, modifiedAt = System.currentTimeMillis())
 }

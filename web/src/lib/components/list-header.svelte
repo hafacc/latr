@@ -41,8 +41,10 @@ export function focusSearch(): void {
       {onSearch}
       shortcut
       class="flex-1 min-w-0"
-    />
-    <SyncPill />
+    >
+      <!-- Inside, so the field keeps its width as the pill comes and goes. -->
+      <SyncPill />
+    </SearchField>
     {#if onClearAll}
       <ClearAllButton onClick={onClearAll} />
     {/if}
