@@ -29,7 +29,6 @@ class RepeatingTodoTest {
         override suspend fun delete(todo: Todo) { rows[todo.id] = todo.copy(deleted = true) }
         override suspend fun clearAllDone(done: List<Todo>) = Unit
         override suspend fun restoreMany(todos: List<Todo>) = Unit
-        override suspend fun deleteEmptyTodosExcept(exceptId: String) = Unit
     }
 
     @Test

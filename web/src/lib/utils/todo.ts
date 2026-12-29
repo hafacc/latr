@@ -206,6 +206,25 @@ export function heldInPlace(held: Todo, previous: Todo, live: Todo): Todo {
   }
 }
 
+/**
+ * A todo given new text while it is edited. A row woken from a snooze drops its snooze and any
+ * place a move gave it, keeping where it sits (`modifiedAt` becomes its wake time); any other
+ * row changes only its text.
+ */
+export function withText(t: Todo, text: string, now: number): Todo {
+  if (matchesFilter(t, "ACTIVE", now) && t.snoozeUntil !== null) {
+    return {
+      ...t,
+      text,
+      snoozeUntil: null,
+      position: null,
+      modifiedAt: isoToEpoch(t.snoozeUntil),
+    };
+  } else {
+    return { ...t, text };
+  }
+}
+
 /** Flips `pinned`; only an active row also drops its was-snoozed marker. */
 export function withPinToggled(t: Todo, now: number): Todo {
   const pinned = !t.pinned;

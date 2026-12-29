@@ -119,21 +119,6 @@ class FirestoreTodoStore(
         "serverModifiedAt" to FieldValue.serverTimestamp(),
     )
 
-    override suspend fun deleteEmptyTodosExcept(exceptId: String) {
-        val snap = collection.whereEqualTo("text", "").get().await()
-        // A tombstone keeps its text, so an empty one would be reaped here too.
-        val toDelete = snap.documents.filter {
-            it.id != exceptId && it.getBoolean("deleted") != true &&
-                !Todo.isEmailTodo(it.data ?: emptyMap())
-        }
-        if (toDelete.isEmpty()) return
-        val batch = firestore.batch()
-        for (doc in toDelete) batch.delete(doc.reference)
-        batch.commit().addOnFailureListener {
-            Log.w(TAG, "deleteEmptyTodosExcept failed", it)
-        }
-    }
-
     companion object {
         private const val TAG = "FirestoreTodoStore"
         private val BASE_RETRY_DELAY = 1.seconds

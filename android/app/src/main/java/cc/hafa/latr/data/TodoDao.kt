@@ -37,15 +37,8 @@ interface TodoDao {
     @Delete
     suspend fun delete(todo: Todo)
 
-    @Query("SELECT * FROM todos WHERE text = '' AND deleted = 0 AND id != :exceptId")
-    suspend fun getEmptyTodosExcept(exceptId: String): List<Todo>
-
     @Query("SELECT * FROM todos WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): Todo?
-
-    // deleted = 0: a tombstone keeps its text, so an empty one would be reaped here too.
-    @Query("DELETE FROM todos WHERE text = '' AND deleted = 0 AND id != :exceptId")
-    suspend fun deleteEmptyTodosExcept(exceptId: String)
 
     @Insert
     suspend fun insertAll(todos: List<Todo>)

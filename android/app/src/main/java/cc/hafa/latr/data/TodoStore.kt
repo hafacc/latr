@@ -15,5 +15,4 @@ interface TodoStore {
 
     suspend fun clearAllDone(done: List<Todo>)
     suspend fun restoreMany(todos: List<Todo>)
-    suspend fun deleteEmptyTodosExcept(exceptId: String)
 }

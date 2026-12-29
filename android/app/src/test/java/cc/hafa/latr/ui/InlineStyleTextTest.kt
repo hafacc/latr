@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,5 +55,27 @@ class InlineStyleTextTest {
             .filter(androidx.compose.ui.text.AnnotatedString("a *b* c"))
         assertEquals("a *b* c", transformed.text.text)
         assertEquals(3, transformed.offsetMapping.originalToTransformed(3))
+    }
+
+    @Test
+    fun `links are plain without a link color`() {
+        assertTrue(styles("see example.com").isEmpty())
+    }
+
+    @Test
+    fun `links are underlined and lead where they point`() {
+        val link = Color.Red
+        val text = styledTodoText("see *example.com/a_b_c* #x", base, tag, linkColor = link)
+        assertEquals(
+            listOf(SpanStyle(color = link, textDecoration = TextDecoration.Underline) to (5 to 22)),
+            text.spanStyles.filter { it.item.color == link }.map { it.item to (it.start to it.end) },
+        )
+        assertEquals(listOf("https://example.com/a_b_c"), text.getStringAnnotations("link", 0, text.length).map { it.item })
+    }
+
+    @Test
+    fun `nothing inside a link styles it`() {
+        val inside = styles("https://example.com/*a*_b_")
+        assertTrue(inside.isEmpty())
     }
 }

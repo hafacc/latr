@@ -1,0 +1,640 @@
+{
+  "_doc": {
+    "about": "Web addresses found in a todo's text, which both apps show as links: web utils/web-links.ts and Android util/WebLinks.kt. From inbox's shared/testdata/web-link-fixtures.json, less what latr has no use for: its redirect unwrapping (latr leads a link where it is written) and the composer's `address` and `finished` cases. `styled` is from inbox's todo-list-fixtures.json.",
+    "find": "findWebLinks(text), each link as the text it covers and its href. An http(s):// URL runs to the next space, <, > or \"; a bare domain is dot-separated labels of a-z, 0-9 and inner hyphens ending in a listed top-level domain (any case), then an optional :port and an optional path starting /, ? or #. Neither starts right after a letter, digit or one of @ . - / + % = & # ~ \\; a bare domain right before a letter or digit, or before more of an email address up to its @ (letters, digits, _ . % + -), isn't one, nor one right before _ unless the _ closes a style (no letter, digit or @ after it). Trailing ?!.,:;*_~'\" and unmatched ) are left out. A bare domain's href puts https:// before it and every href has its scheme in lower case.",
+    "safe": "safeHref(href): href trimmed with its scheme in lower case when that is http, https or mailto, else null (no scheme, javascript:, data:, a scheme split by a space or control character).",
+    "styled": "styledTree(in) on web: text, marker, tag, link and span nodes. Web addresses are found first and count as letters to the style and tag rules. Android builds the same styles flat (ui/InlineStyleText.kt) and tests them in InlineStyleTextTest."
+  },
+  "find": [
+    {
+      "name": "https URL",
+      "text": "read https://example.com/a?b=1#c now",
+      "links": [
+        {
+          "text": "https://example.com/a?b=1#c",
+          "href": "https://example.com/a?b=1#c"
+        }
+      ]
+    },
+    {
+      "name": "http URL, any case",
+      "text": "HTTP://Example.com/X",
+      "links": [
+        {
+          "text": "HTTP://Example.com/X",
+          "href": "http://Example.com/X"
+        }
+      ]
+    },
+    {
+      "name": "bare domain",
+      "text": "see example.com",
+      "links": [
+        {
+          "text": "example.com",
+          "href": "https://example.com"
+        }
+      ]
+    },
+    {
+      "name": "bare domain with a path",
+      "text": "example.com/x",
+      "links": [
+        {
+          "text": "example.com/x",
+          "href": "https://example.com/x"
+        }
+      ]
+    },
+    {
+      "name": "www is just a bare domain",
+      "text": "www.example.com",
+      "links": [
+        {
+          "text": "www.example.com",
+          "href": "https://www.example.com"
+        }
+      ]
+    },
+    {
+      "name": "subdomains, hyphens, port and query",
+      "text": "go to docs.my-site.co.uk:8080/a-b?q=1 today",
+      "links": [
+        {
+          "text": "docs.my-site.co.uk:8080/a-b?q=1",
+          "href": "https://docs.my-site.co.uk:8080/a-b?q=1"
+        }
+      ]
+    },
+    {
+      "name": "top-level domain in capitals",
+      "text": "Visit EXAMPLE.COM",
+      "links": [
+        {
+          "text": "EXAMPLE.COM",
+          "href": "https://EXAMPLE.COM"
+        }
+      ]
+    },
+    {
+      "name": "this service's own domain",
+      "text": "inbox.hafa.cc",
+      "links": [
+        {
+          "text": "inbox.hafa.cc",
+          "href": "https://inbox.hafa.cc"
+        }
+      ]
+    },
+    {
+      "name": "several, in order",
+      "text": "a.io and https://b.dev/x, then c.org",
+      "links": [
+        {
+          "text": "a.io",
+          "href": "https://a.io"
+        },
+        {
+          "text": "https://b.dev/x",
+          "href": "https://b.dev/x"
+        },
+        {
+          "text": "c.org",
+          "href": "https://c.org"
+        }
+      ]
+    },
+    {
+      "name": "sentence's period left out",
+      "text": "see example.com.",
+      "links": [
+        {
+          "text": "example.com",
+          "href": "https://example.com"
+        }
+      ]
+    },
+    {
+      "name": "punctuation after a path left out",
+      "text": "Is it https://example.com/a?! Or example.com/b, or example.com/c;",
+      "links": [
+        {
+          "text": "https://example.com/a",
+          "href": "https://example.com/a"
+        },
+        {
+          "text": "example.com/b",
+          "href": "https://example.com/b"
+        },
+        {
+          "text": "example.com/c",
+          "href": "https://example.com/c"
+        }
+      ]
+    },
+    {
+      "name": "quoted",
+      "text": "\"example.com/x\" and 'https://example.org'",
+      "links": [
+        {
+          "text": "example.com/x",
+          "href": "https://example.com/x"
+        },
+        {
+          "text": "https://example.org",
+          "href": "https://example.org"
+        }
+      ]
+    },
+    {
+      "name": "in parentheses",
+      "text": "(see https://example.com/x)",
+      "links": [
+        {
+          "text": "https://example.com/x",
+          "href": "https://example.com/x"
+        }
+      ]
+    },
+    {
+      "name": "balanced parentheses kept",
+      "text": "https://en.wikipedia.org/wiki/Mercury_(planet) is",
+      "links": [
+        {
+          "text": "https://en.wikipedia.org/wiki/Mercury_(planet)",
+          "href": "https://en.wikipedia.org/wiki/Mercury_(planet)"
+        }
+      ]
+    },
+    {
+      "name": "balanced parentheses kept, inside parentheses",
+      "text": "(en.wikipedia.org/wiki/Mercury_(planet))",
+      "links": [
+        {
+          "text": "en.wikipedia.org/wiki/Mercury_(planet)",
+          "href": "https://en.wikipedia.org/wiki/Mercury_(planet)"
+        }
+      ]
+    },
+    {
+      "name": "angle brackets end it",
+      "text": "<https://example.com/x>",
+      "links": [
+        {
+          "text": "https://example.com/x",
+          "href": "https://example.com/x"
+        }
+      ]
+    },
+    {
+      "name": "bold markers around it left out",
+      "text": "*example.com* and _https://example.org/a_",
+      "links": [
+        {
+          "text": "example.com",
+          "href": "https://example.com"
+        },
+        {
+          "text": "https://example.org/a",
+          "href": "https://example.org/a"
+        }
+      ]
+    },
+    {
+      "name": "underscores inside a path kept",
+      "text": "example.com/a_b_c",
+      "links": [
+        {
+          "text": "example.com/a_b_c",
+          "href": "https://example.com/a_b_c"
+        }
+      ]
+    },
+    {
+      "name": "on its own line",
+      "text": "Notes\nhttps://example.com\nmore",
+      "links": [
+        {
+          "text": "https://example.com",
+          "href": "https://example.com"
+        }
+      ]
+    },
+    {
+      "name": "file names aren't links",
+      "text": "notes.txt, report.pdf, index.html, app.js, README.md, main.py, run.sh, lib.rs, data.zip",
+      "links": []
+    },
+    {
+      "name": "version numbers aren't links",
+      "text": "v1.2.3 and 10.0.1 and 3.14",
+      "links": []
+    },
+    {
+      "name": "IP addresses aren't links",
+      "text": "192.168.0.1",
+      "links": []
+    },
+    {
+      "name": "email addresses aren't links",
+      "text": "ana@example.com, ana.lee@mail.example.org, john.dev@x.com",
+      "links": []
+    },
+    {
+      "name": "mailto isn't a link here",
+      "text": "mailto:ana@example.com",
+      "links": []
+    },
+    {
+      "name": "unknown top-level domain",
+      "text": "foo.bar and e.g. and i.e.",
+      "links": []
+    },
+    {
+      "name": "run-together words",
+      "text": "done.Then go.to it.is",
+      "links": []
+    },
+    {
+      "name": "not inside a word, nor anything inside one",
+      "text": "xhttps://example.com",
+      "links": []
+    },
+    {
+      "name": "not inside a tag",
+      "text": "#example.com",
+      "links": []
+    },
+    {
+      "name": "a domain then letters isn't one",
+      "text": "example.comma and example.com-ish",
+      "links": []
+    },
+    {
+      "name": "a domain in a non-Latin word isn't one",
+      "text": "example.comé",
+      "links": []
+    },
+    {
+      "name": "scheme alone",
+      "text": "https:// and http://.",
+      "links": []
+    },
+    {
+      "name": "empty",
+      "text": "",
+      "links": []
+    },
+    {
+      "name": "a capitalized scheme is put in lower case",
+      "text": "Https://Example.com/A",
+      "links": [
+        {
+          "text": "Https://Example.com/A",
+          "href": "https://Example.com/A"
+        }
+      ]
+    },
+    {
+      "name": "italic around a bare domain",
+      "text": "see _example.com_.",
+      "links": [
+        {
+          "text": "example.com",
+          "href": "https://example.com"
+        }
+      ]
+    },
+    {
+      "name": "bold around a bare domain",
+      "text": "*example.com*",
+      "links": [
+        {
+          "text": "example.com",
+          "href": "https://example.com"
+        }
+      ]
+    },
+    {
+      "name": "a _ that goes on into a word isn't a closing marker",
+      "text": "example.com_foo",
+      "links": []
+    },
+    {
+      "name": "a domain at the start of an email address",
+      "text": "ana.co+news@x.com and ana.co_x@x.com",
+      "links": []
+    },
+    {
+      "name": "a redirect to something other than a web address stays itself",
+      "text": "https://www.google.com/url?q=javascript:alert(1)",
+      "links": [
+        {
+          "text": "https://www.google.com/url?q=javascript:alert(1)",
+          "href": "https://www.google.com/url?q=javascript:alert(1)"
+        }
+      ]
+    }
+  ],
+  "safe": [
+    {
+      "href": "https://a.com",
+      "expect": "https://a.com"
+    },
+    {
+      "href": " HTTP://a.com",
+      "expect": "http://a.com"
+    },
+    {
+      "href": "MailTo:ana@example.com",
+      "expect": "mailto:ana@example.com"
+    },
+    {
+      "href": "javascript:alert(1)",
+      "expect": null
+    },
+    {
+      "href": "JAVASCRIPT:alert(1)",
+      "expect": null
+    },
+    {
+      "href": "java\tscript:alert(1)",
+      "expect": null
+    },
+    {
+      "href": "\u0001javascript:alert(1)",
+      "expect": null
+    },
+    {
+      "href": "data:text/html,x",
+      "expect": null
+    },
+    {
+      "href": "example.com",
+      "expect": null
+    },
+    {
+      "href": "",
+      "expect": null
+    }
+  ],
+  "styled": [
+    {
+      "in": "plain",
+      "tree": [
+        {
+          "kind": "text",
+          "text": "plain"
+        }
+      ]
+    },
+    {
+      "in": "Buy *milk* #home",
+      "tree": [
+        {
+          "kind": "text",
+          "text": "Buy "
+        },
+        {
+          "kind": "span",
+          "style": "bold",
+          "children": [
+            {
+              "kind": "marker",
+              "text": "*"
+            },
+            {
+              "kind": "text",
+              "text": "milk"
+            },
+            {
+              "kind": "marker",
+              "text": "*"
+            }
+          ]
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "kind": "tag",
+          "text": "#home"
+        }
+      ]
+    },
+    {
+      "in": "a *b _c_* d",
+      "tree": [
+        {
+          "kind": "text",
+          "text": "a "
+        },
+        {
+          "kind": "span",
+          "style": "bold",
+          "children": [
+            {
+              "kind": "marker",
+              "text": "*"
+            },
+            {
+              "kind": "text",
+              "text": "b "
+            },
+            {
+              "kind": "span",
+              "style": "italic",
+              "children": [
+                {
+                  "kind": "marker",
+                  "text": "_"
+                },
+                {
+                  "kind": "text",
+                  "text": "c"
+                },
+                {
+                  "kind": "marker",
+                  "text": "_"
+                }
+              ]
+            },
+            {
+              "kind": "marker",
+              "text": "*"
+            }
+          ]
+        },
+        {
+          "kind": "text",
+          "text": " d"
+        }
+      ]
+    },
+    {
+      "in": "#work *#urgent* now",
+      "tree": [
+        {
+          "kind": "tag",
+          "text": "#work"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "kind": "span",
+          "style": "bold",
+          "children": [
+            {
+              "kind": "marker",
+              "text": "*"
+            },
+            {
+              "kind": "tag",
+              "text": "#urgent"
+            },
+            {
+              "kind": "marker",
+              "text": "*"
+            }
+          ]
+        },
+        {
+          "kind": "text",
+          "text": " now"
+        }
+      ]
+    },
+    {
+      "in": "_unclosed *bold*",
+      "tree": [
+        {
+          "kind": "text",
+          "text": "_unclosed "
+        },
+        {
+          "kind": "span",
+          "style": "bold",
+          "children": [
+            {
+              "kind": "marker",
+              "text": "*"
+            },
+            {
+              "kind": "text",
+              "text": "bold"
+            },
+            {
+              "kind": "marker",
+              "text": "*"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "in": "Read example.com/a_b_c #web",
+      "tree": [
+        {
+          "kind": "text",
+          "text": "Read "
+        },
+        {
+          "kind": "link",
+          "text": "example.com/a_b_c",
+          "href": "https://example.com/a_b_c"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "kind": "tag",
+          "text": "#web"
+        }
+      ]
+    },
+    {
+      "in": "*see https://example.com/x* and #tag",
+      "tree": [
+        {
+          "kind": "span",
+          "style": "bold",
+          "children": [
+            {
+              "kind": "marker",
+              "text": "*"
+            },
+            {
+              "kind": "text",
+              "text": "see "
+            },
+            {
+              "kind": "link",
+              "text": "https://example.com/x",
+              "href": "https://example.com/x"
+            },
+            {
+              "kind": "marker",
+              "text": "*"
+            }
+          ]
+        },
+        {
+          "kind": "text",
+          "text": " and "
+        },
+        {
+          "kind": "tag",
+          "text": "#tag"
+        }
+      ]
+    },
+    {
+      "in": "Pay bills.com, then _call_ me.",
+      "tree": [
+        {
+          "kind": "text",
+          "text": "Pay "
+        },
+        {
+          "kind": "link",
+          "text": "bills.com",
+          "href": "https://bills.com"
+        },
+        {
+          "kind": "text",
+          "text": ", then "
+        },
+        {
+          "kind": "span",
+          "style": "italic",
+          "children": [
+            {
+              "kind": "marker",
+              "text": "_"
+            },
+            {
+              "kind": "text",
+              "text": "call"
+            },
+            {
+              "kind": "marker",
+              "text": "_"
+            }
+          ]
+        },
+        {
+          "kind": "text",
+          "text": " me."
+        }
+      ]
+    },
+    {
+      "in": "",
+      "tree": []
+    }
+  ]
+}

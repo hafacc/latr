@@ -1,4 +1,5 @@
 import { parseTags } from "./tags";
+import { findWebLinks, maskWebLinks } from "./web-links";
 
 export type InlineStyle = "bold" | "italic";
 
@@ -7,8 +8,8 @@ export type StyleSpan = { style: InlineStyle; start: number; end: number };
 
 // Shared spec with Android's InlineStyle.kt: letters, decimal digits and combining marks count as word characters.
 const LETTER_OR_DIGIT = /[\p{L}\p{Nd}\p{M}]/u;
-// JS `\s`, which is exactly U+0009-000D, 0020, 0085, 00A0, 1680, 2000-200A, 2028, 2029, 202F, 205F, 3000, FEFF (Android matches).
-const WHITESPACE = /\s/u;
+// JS `\s` leaves out U+0085. Exactly U+0009-000D, 0020, 0085, 00A0, 1680, 2000-200A, 2028, 2029, 202F, 205F, 3000, FEFF, as on Android.
+const WHITESPACE = /[\s\u0085]/u;
 
 function styleOf(marker: string): InlineStyle {
   return marker === "*" ? "bold" : "italic";
@@ -97,27 +98,44 @@ export function plainText(text: string): string {
   return out;
 }
 
+/** A piece of a todo's text as shown: plain text, a style marker, a `#tag`, a web address, or a styled span. */
 export type StyledNode =
   | { kind: "text"; text: string }
   | { kind: "marker"; text: string }
   | { kind: "tag"; text: string }
+  | { kind: "link"; text: string; href: string }
   | { kind: "span"; style: InlineStyle; children: StyledNode[] };
 
-/** Nests the (properly nested) spans into a tree, with markers and `#tags` as their own leaves. */
+/**
+ * The (properly nested) styled spans as a tree, with markers, `#tags` and web addresses as their
+ * own leaves. Web addresses are found first and count as letters to the style and tag rules, so no
+ * marker or `#` inside one styles it.
+ */
 export function styledTree(text: string): StyledNode[] {
-  const spans = parseInlineStyles(text);
-  const tags = parseTags(text);
-  let i = 0;
-  // Pushes text[from, to), cutting out the parts of tags inside it.
+  const links = findWebLinks(text);
+  const masked = maskWebLinks(text, links);
+  const spans = parseInlineStyles(masked);
+  const leaves = [
+    ...parseTags(masked).map((tag) => ({ ...tag, href: null })),
+    ...links,
+  ].sort((first, second) => first.start - second.start);
+  let next = 0;
+  // Pushes text[from, to), cutting out the parts of tags and links inside it.
   function pushText(nodes: StyledNode[], from: number, to: number) {
     let pos = from;
-    for (const tag of tags) {
-      const start = Math.max(tag.start, pos);
-      const end = Math.min(tag.end, to);
+    for (const leaf of leaves) {
+      const start = Math.max(leaf.start, pos);
+      const end = Math.min(leaf.end, to);
       if (start >= end) continue;
-      if (start > pos)
+      if (start > pos) {
         nodes.push({ kind: "text", text: text.slice(pos, start) });
-      nodes.push({ kind: "tag", text: text.slice(start, end) });
+      }
+      const piece = text.slice(start, end);
+      nodes.push(
+        leaf.href === null
+          ? { kind: "tag", text: piece }
+          : { kind: "link", text: piece, href: leaf.href },
+      );
       pos = end;
     }
     if (pos < to) nodes.push({ kind: "text", text: text.slice(pos, to) });
@@ -126,10 +144,10 @@ export function styledTree(text: string): StyledNode[] {
     const nodes: StyledNode[] = [];
     let pos = from;
     while (pos < limit) {
-      const span = i < spans.length ? spans[i] : null;
+      const span = next < spans.length ? spans[next] : null;
       if (span && span.start < limit) {
         if (span.start > pos) pushText(nodes, pos, span.start);
-        i++;
+        next++;
         const inner = build(span.end - 1, span.start + 1);
         nodes.push({
           kind: "span",

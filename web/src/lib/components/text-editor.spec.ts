@@ -32,6 +32,10 @@ describe("inlineDecorations", () => {
     ]);
   });
 
+  test("leaves markers and tags inside a web address undecorated", () => {
+    expect(ranges("https://x.com/*a* and x.com/a(#b")).toEqual([]);
+  });
+
   test("leaves literal markers undecorated", () => {
     expect(ranges("snake_case_name and **x**")).toEqual([]);
   });

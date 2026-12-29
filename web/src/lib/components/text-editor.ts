@@ -18,6 +18,7 @@ import {
 } from "@codemirror/view";
 import { parseInlineStyles, wrapSelection } from "../utils/inline-style";
 import { completeTag, parseTags, typingTag } from "../utils/tags";
+import { maskWebLinks } from "../utils/web-links";
 
 export type TextEditorHandle = {
   focus: (caret?: number | "end") => void;
@@ -34,16 +35,19 @@ const ITALIC = Decoration.mark({ class: "md-italic" });
 const MARKER = Decoration.mark({ class: "md-marker" });
 const TAG = Decoration.mark({ class: "md-tag" });
 
+/** Style and tag marks for `doc`; web addresses in it count as letters, as at rest. */
 export function inlineDecorations(doc: string): DecorationSet {
+  const masked = maskWebLinks(doc);
   const ranges = [];
-  for (const span of parseInlineStyles(doc)) {
+  for (const span of parseInlineStyles(masked)) {
     ranges.push(
       (span.style === "bold" ? BOLD : ITALIC).range(span.start, span.end),
     );
     ranges.push(MARKER.range(span.start, span.start + 1));
     ranges.push(MARKER.range(span.end - 1, span.end));
   }
-  for (const tag of parseTags(doc)) ranges.push(TAG.range(tag.start, tag.end));
+  for (const tag of parseTags(masked))
+    ranges.push(TAG.range(tag.start, tag.end));
   return Decoration.set(ranges, true);
 }
 

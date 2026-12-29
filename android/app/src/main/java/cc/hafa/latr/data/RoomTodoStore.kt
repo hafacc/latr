@@ -22,10 +22,6 @@ class RoomTodoStore(private val dao: TodoDao) : TodoStore {
         for (t in todos) dao.upsert(t.copy(deleted = false))
     }
 
-    override suspend fun deleteEmptyTodosExcept(exceptId: String) {
-        dao.deleteEmptyTodosExcept(exceptId)
-    }
-
     // modifiedAt so the merge can last-write-wins this against a remote edit.
     private suspend fun tombstone(todo: Todo) {
         dao.update(

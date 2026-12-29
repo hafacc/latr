@@ -57,6 +57,10 @@ const expandedOnly =
       {@const count = counts[f]}
       <button
         type="button"
+        onmousedown={(e) => {
+          // The editor stays focused, so the filter change ends its edit after dropping older undos.
+          e.preventDefault();
+        }}
         onclick={() => onFilter(f)}
         aria-current={active ? "page" : undefined}
         class={[

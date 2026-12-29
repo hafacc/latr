@@ -149,6 +149,14 @@ body {
   box-decoration-break: clone;
 }
 
+/* Color and underline only, so a link's text sits exactly where the editor's plain text does. */
+.md-link {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 @keyframes undo-drain {
   from {
     transform: scaleX(1);

@@ -16,26 +16,46 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import cc.hafa.latr.util.InlineStyle
 import cc.hafa.latr.util.Tags
+import cc.hafa.latr.util.findWebLinks
+import cc.hafa.latr.util.maskWebLinks
 
 private const val MARKER_ALPHA = 0.45f
 /** Opacity of the tint behind a `#tag`. */
 internal const val TAG_CHIP_ALPHA = 0.12f
+private const val LINK_ANNOTATION = "link"
 
 /**
  * [text] with its `*bold*` / `_italic_` spans styled, their markers dimmed relative to [baseColor],
  * and its `#tags` in [tagColor] (their chips are drawn by [tagChips]); [tagsOnly] leaves out the spans.
+ * Web addresses count as letters to the style and tag rules; with a [linkColor] they are underlined
+ * in it and carry where they lead (for [webLinkAt]), else they are plain text, as in the editor.
  */
-fun styledTodoText(text: String, baseColor: Color, tagColor: Color, tagsOnly: Boolean = false): AnnotatedString {
-    val spans = if (tagsOnly) emptyList() else InlineStyle.parse(text)
-    val tags = Tags.parse(text)
-    if (spans.isEmpty() && tags.isEmpty()) return AnnotatedString(text)
+fun styledTodoText(
+    text: String,
+    baseColor: Color,
+    tagColor: Color,
+    tagsOnly: Boolean = false,
+    linkColor: Color? = null,
+): AnnotatedString {
+    val links = findWebLinks(text)
+    val masked = maskWebLinks(text, links)
+    val spans = if (tagsOnly) emptyList() else InlineStyle.parse(masked)
+    val tags = Tags.parse(masked)
+    val linkStyle = linkColor?.let { SpanStyle(color = it, textDecoration = TextDecoration.Underline) }
+    val shownLinks = if (linkStyle == null) emptyList() else links
+    if (spans.isEmpty() && tags.isEmpty() && shownLinks.isEmpty()) return AnnotatedString(text)
     val marker = SpanStyle(color = baseColor.copy(alpha = baseColor.alpha * MARKER_ALPHA))
     return buildAnnotatedString {
         append(text)
         for (tag in tags) addStyle(SpanStyle(color = tagColor), tag.start, tag.end)
+        for (link in shownLinks) {
+            if (linkStyle != null) addStyle(linkStyle, link.start, link.end)
+            addStringAnnotation(LINK_ANNOTATION, link.href, link.start, link.end)
+        }
         for (span in spans) {
             val style = when (span.style) {
                 InlineStyle.Style.BOLD -> SpanStyle(fontWeight = FontWeight.SemiBold)
@@ -76,7 +96,7 @@ fun Modifier.tagChips(text: String, layout: () -> TextLayoutResult?, tagColor: C
     val pad = 2.dp.toPx()
     val radius = CornerRadius(4.dp.toPx())
     val chip = tagColor.copy(alpha = tagColor.alpha * TAG_CHIP_ALPHA)
-    for (tag in Tags.parse(text)) {
+    for (tag in Tags.parse(maskWebLinks(text))) {
         var box: Rect? = null
         var boxLine = -1
         for (offset in tag.start until tag.end) {
@@ -92,5 +112,18 @@ fun Modifier.tagChips(text: String, layout: () -> TextLayoutResult?, tagColor: C
             }
         }
         box?.let { drawRoundRect(chip, Offset(it.left - pad, it.top), Size(it.width + 2 * pad, it.height), radius) }
+    }
+}
+
+/** Where the link under [position] (pixels in the text) leads, in text laid out from [styledTodoText]; null off one. */
+fun webLinkAt(layout: TextLayoutResult, position: Offset): String? {
+    val laidOut = layout.layoutInput.text
+    val offset = layout.getOffsetForPosition(position)
+    return listOf(offset, offset - 1).firstNotNullOfOrNull { index ->
+        if (index !in laidOut.indices || !layout.getBoundingBox(index).contains(position)) {
+            null
+        } else {
+            laidOut.getStringAnnotations(LINK_ANNOTATION, index, index + 1).firstOrNull()?.item
+        }
     }
 }

@@ -62,7 +62,6 @@ export interface TodoStore {
   apply(put: Todo[], remove: Todo[]): Promise<void>;
   clearAllDone(): Promise<Todo[]>;
   restoreMany(todos: Todo[]): Promise<void>;
-  deleteEmptyTodosExcept(exceptId: string): Promise<void>;
   dispose(): void;
 }
 
@@ -97,7 +96,6 @@ abstract class BaseTodoStore implements TodoStore {
   abstract apply(put: Todo[], remove: Todo[]): Promise<void>;
   abstract clearAllDone(): Promise<Todo[]>;
   abstract restoreMany(todos: Todo[]): Promise<void>;
-  abstract deleteEmptyTodosExcept(exceptId: string): Promise<void>;
   abstract dispose(): void;
 }
 
@@ -198,13 +196,6 @@ export class LocalTodoStore extends BaseTodoStore {
     // even when the rows are somehow still live and there's nothing to re-add.
     this.tombstones = this.tombstones.filter((t) => !restoredIds.has(t.id));
     this.commit([...restored, ...this.todos]);
-  }
-
-  async deleteEmptyTodosExcept(exceptId: string): Promise<void> {
-    const next = this.todos.filter(
-      (t) => t.id === exceptId || t.text.trim().length > 0,
-    );
-    if (next.length !== this.todos.length) this.commit(next);
   }
 
   dispose(): void {
@@ -360,21 +351,6 @@ export class FirestoreTodoStore extends BaseTodoStore {
     for (const t of restored) {
       batch.set(doc(this.col, t.id), this.withServerTs(t), { merge: true });
     }
-    await batch.commit();
-  }
-
-  async deleteEmptyTodosExcept(exceptId: string): Promise<void> {
-    const toDelete = this.todos.filter(
-      (t) => t.id !== exceptId && t.text.trim().length === 0,
-    );
-    if (toDelete.length === 0) return;
-    const keepIds = new Set(
-      this.todos.filter((t) => !toDelete.includes(t)).map((t) => t.id),
-    );
-    this.todos = this.todos.filter((t) => keepIds.has(t.id));
-    this.emit();
-    const batch = writeBatch(db());
-    for (const t of toDelete) batch.delete(doc(this.col, t.id));
     await batch.commit();
   }
 

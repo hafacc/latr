@@ -132,3 +132,8 @@ describe("parseInlineStyles performance", () => {
     expect(performance.now() - t0).toBeLessThan(200);
   });
 });
+
+test("a next-line control counts as whitespace beside a marker, as on Android", () => {
+  expect(parseInlineStyles("*a\u0085*")).toEqual([]);
+  expect(parseInlineStyles("*\u0085a*")).toEqual([]);
+});

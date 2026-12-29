@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -126,6 +127,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -134,6 +138,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.ViewConfiguration
@@ -141,6 +146,9 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.scrollBy
+import androidx.compose.ui.semantics.scrollByOffset
+import androidx.compose.ui.semantics.scrollToIndex
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -168,12 +176,14 @@ import cc.hafa.latr.ui.auth.rememberAuthState
 import cc.hafa.latr.ui.theme.LatrTheme
 import cc.hafa.latr.util.LocalDateTimeUtil
 import cc.hafa.latr.util.Tags
+import cc.hafa.latr.util.findWebLinks
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 private const val DAY_MILLIS = 24L * 60 * 60 * 1000
@@ -250,6 +260,58 @@ private fun Modifier.filterSwipe(
 private const val EDGE_REJECT_DP = 24
 private const val CORNER_MAX_DP = 16
 private const val CORNER_RAMP_DP = 24
+
+// How long after a todo's edit starts it is kept in view even when off screen.
+private const val FOLLOW_MS = 1_500L
+
+// What keeps the todo being edited in view: its index (-1 until listed), the end of the list's
+// unobscured area, the row's height (null while off screen), and whether the list is scrolling.
+private data class EditedPlace(val index: Int, val end: Int, val size: Int?, val scrolling: Boolean)
+
+/** Whether the user has scrolled a list by hand: a drag, a mouse wheel or trackpad, the keys, or TalkBack. */
+private class UserScrolls {
+    /** Whether the user scrolled since this was last cleared. */
+    var scrolled = false
+
+    /** Notices the drags, wheels and keys that scroll the list, which all pass through nested scrolling. */
+    val connection = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (source == NestedScrollSource.UserInput && available != Offset.Zero) scrolled = true
+            return Offset.Zero
+        }
+    }
+}
+
+// An accessibility service's scrolls skip nested scrolling, so the list's own scroll actions are
+// replaced by ones that note it first and then scroll the same way.
+private fun Modifier.userScrolls(scrolls: UserScrolls, listState: LazyListState, scope: CoroutineScope): Modifier =
+    nestedScroll(scrolls.connection).semantics {
+        scrollBy { _, by ->
+            scrolls.scrolled = true
+            scope.launch { listState.animateScrollBy(by) }
+            true
+        }
+        scrollByOffset { offset ->
+            scrolls.scrolled = true
+            Offset(0f, listState.animateScrollBy(offset.y))
+        }
+        scrollToIndex { index ->
+            scrolls.scrolled = true
+            scope.launch { listState.scrollToItem(index) }
+            true
+        }
+    }
+
+// Bring item [index] into view: scrolled to when off screen or cut off at the top, else lifted clear of the bar.
+private suspend fun LazyListState.reveal(index: Int) {
+    val info = layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index }
+    if (item == null || item.offset < info.viewportStartOffset) {
+        scrollToItem(index)
+    } else {
+        scrollBy(overflowPastBar(this, index))
+    }
+}
 
 /** How far item [index]'s bottom sits below the list's unobscured area (0 if clear or not laid out). */
 private fun overflowPastBar(listState: LazyListState, index: Int): Float {
@@ -519,7 +581,6 @@ fun TodoScreen(
 ) {
     val todos by viewModel.todos.collectAsState()
     val focusId by viewModel.focusId.collectAsState()
-    val fastCreationId by viewModel.fastCreationId.collectAsState()
     val snoozePartitions by viewModel.snoozePartitions.collectAsState()
     val snoozePickLog by viewModel.snoozePickLog.collectAsState()
 
@@ -537,9 +598,10 @@ fun TodoScreen(
     TodoScreenContent(
         todos = todos,
         focusId = focusId,
-        fastCreationId = fastCreationId,
         onCreateTodo = { viewModel.createTodo() },
+        onCreateTodoAbove = { viewModel.createTodoAbove() },
         onUpdateTodo = { todo, touch -> viewModel.updateTodo(todo, touch) },
+        onEditText = { id, text -> viewModel.editText(id, text) },
         onDeleteTodo = { viewModel.deleteTodo(it) },
         onSwipeDeleteTodo = { viewModel.deleteTodoUndoable(it) },
         onCompleteTodo = { viewModel.completeUndoable(it) },
@@ -547,14 +609,17 @@ fun TodoScreen(
         onTodoBlurred = { todoId -> viewModel.clearFocusId(todoId) },
         onClearFocus = { viewModel.clearFocus() },
         onRequestSnooze = { todo ->
-            todoToSnooze = todo
-            showSnoozeSheet = true
+            if (!viewModel.wasErased(todo.id)) {
+                todoToSnooze = todo
+                showSnoozeSheet = true
+            }
         },
         onClearAllDone = { viewModel.clearAllDone() },
         onUndoLastDelete = { viewModel.undoLastAction() },
         undoVisible = undoVisible,
         undoLabel = undoLabel,
-        onDismissUndo = { viewModel.dismissUndo() },
+        onFilterChangeStarted = { viewModel.filterChangeStarted() },
+        onFilterChanged = { viewModel.filterChanged() },
         isSignedIn = authState.isSignedIn,
         profilePhotoUrl = authState.photoUrl,
         onSignInClick = { showSignInSheet = true },
@@ -661,10 +726,13 @@ fun TodoScreenContent(
     todos: List<Todo>?,
     modifier: Modifier = Modifier,
     focusId: String? = null,
-    fastCreationId: String? = null,
     onCreateTodo: () -> Unit,
+    // Enter in a todo with text: a new one just above where it lands.
+    onCreateTodoAbove: () -> Unit = onCreateTodo,
     onUpdateTodo: (Todo, Boolean) -> Unit,
     onDeleteTodo: (Todo) -> Unit,
+    // Text typed into a todo (its id and the text); its time changes only once the edit ends.
+    onEditText: (String, String) -> Unit = { _, _ -> },
     onSwipeDeleteTodo: (Todo) -> Unit = onDeleteTodo,
     onCompleteTodo: (Todo) -> Unit = {
         onUpdateTodo(it.copy(state = TodoState.DONE, snoozeUntil = null), true)
@@ -677,7 +745,8 @@ fun TodoScreenContent(
     onUndoLastDelete: (() -> Unit)? = null,
     undoVisible: Boolean = false,
     undoLabel: String = "",
-    onDismissUndo: () -> Unit = {},
+    onFilterChangeStarted: () -> Unit = {},
+    onFilterChanged: () -> Unit = {},
     isSignedIn: Boolean = false,
     profilePhotoUrl: String? = null,
     onSignInClick: () -> Unit = {},
@@ -732,14 +801,16 @@ fun TodoScreenContent(
         nowMillis = System.currentTimeMillis()
     }
 
-    // Clear focus when filter changes
-    // Track previous filter to only clear on actual changes, not initial composition
+    // A filter change drops older undos but keeps one armed by the edit it ends (a todo left blank).
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.targetPage }.drop(1).collect { onFilterChangeStarted() }
+    }
     var previousFilter by remember { mutableStateOf<StatusFilter?>(null) }
     LaunchedEffect(statusFilter) {
         if (previousFilter != null) {
+            onFilterChanged()
             focusManager.clearFocus()
             onClearFocus()
-            onDismissUndo()
         }
         previousFilter = statusFilter
     }
@@ -777,26 +848,36 @@ fun TodoScreenContent(
     // Use rememberUpdatedState so snapshotFlow reads current list, not a stale capture
     val currentEntries by rememberUpdatedState(entriesByFilter[statusFilter] ?: emptyList())
 
-    // Scroll to focused todo, keeping it clear of the floating bar that overlays the list's bottom padding
+    // Scroll to the focused todo and keep it clear of the floating bar over the list's bottom padding
+    // as the keyboard comes and the row grows. For a moment after the edit starts it is brought
+    // back even from off screen (as when its field taking focus cuts the scroll to it short), unless
+    // the user scrolls the list meanwhile.
+    val userScrolls = remember { UserScrolls() }
     LaunchedEffect(focusId, pagerState.settledPage) {
         if (focusId != null) {
-            val index = snapshotFlow {
-                currentEntries.indexOfFirst { it is ListEntry.Row && it.todo.id == focusId }
-            }.first { it >= 0 }
             val listState = listStates[pagerState.settledPage]
-            val info = listState.layoutInfo
-            val item = info.visibleItemsInfo.firstOrNull { it.index == index }
-            if (item == null || item.offset < info.viewportStartOffset) {
-                listState.scrollToItem(index)
-            } else {
-                listState.scrollBy(overflowPastBar(listState, index))
+            var following = true
+            userScrolls.scrolled = false
+            launch {
+                delay(FOLLOW_MS.milliseconds)
+                following = false
             }
-            // The keyboard shrinking the viewport, or the row growing, can push it under the bar.
             snapshotFlow {
+                val index = currentEntries.indexOfFirst { it is ListEntry.Row && it.todo.id == focusId }
                 val layout = listState.layoutInfo
-                layout.viewportEndOffset - layout.afterContentPadding to
-                    layout.visibleItemsInfo.firstOrNull { it.index == index }?.size
-            }.drop(1).collect { listState.scrollBy(overflowPastBar(listState, index)) }
+                EditedPlace(
+                    index = index,
+                    end = layout.viewportEndOffset - layout.afterContentPadding,
+                    size = layout.visibleItemsInfo.firstOrNull { it.index == index }?.size,
+                    scrolling = listState.isScrollInProgress,
+                )
+            }
+                .filter { place ->
+                    place.index >= 0 && !place.scrolling &&
+                        (place.size != null || (following && !userScrolls.scrolled))
+                }
+                .distinctUntilChanged()
+                .collect { place -> listState.reveal(place.index) }
         }
     }
 
@@ -958,7 +1039,15 @@ fun TodoScreenContent(
                         LazyColumn(
                             state = listStates[pageIndex],
                             contentPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding() + 8.dp),
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (focusId != null) {
+                                        Modifier.userScrolls(userScrolls, listStates[pageIndex], scope)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         ) {
                             items(
                                 pageEntries,
@@ -979,7 +1068,8 @@ fun TodoScreenContent(
                                             todo = todo,
                                             shouldRequestFocus = todo.id == focusId,
                                             snoozed = snoozed,
-                                            isInFastComposeMode = fastCreationId != null && todo.id == focusId,
+                                            continues = pageFilter == StatusFilter.ACTIVE && !snoozed &&
+                                                todo.state != TodoState.DONE && searchQuery.isBlank(),
                                             onFocused = onTodoFocused,
                                             onBlurred = onTodoBlurred,
                                             onUpdate = { updatedTodo, touchModifiedAt ->
@@ -994,6 +1084,7 @@ fun TodoScreenContent(
                                                 }
                                                 onUpdateTodo(updatedTodo, touchModifiedAt)
                                             },
+                                            onEditText = { text -> onEditText(todo.id, text) },
                                             onDelete = {
                                                 focusManager.clearFocus()
                                                 onClearFocus()
@@ -1027,7 +1118,7 @@ fun TodoScreenContent(
                                                     )
                                                 }
                                             },
-                                            onCreateNewTodo = onCreateTodo,
+                                            onCreateNewTodo = onCreateTodoAbove,
                                             tagCounts = tagCounts,
                                             onTagSuggestions = { offer ->
                                                 if (offer != null) {
@@ -1112,11 +1203,14 @@ fun TodoItem(
     modifier: Modifier = Modifier,
     // Derived by the caller from its ticking clock.
     snoozed: Boolean = false,
-    isInFastComposeMode: Boolean = false,
+    // Whether Enter in this todo with text starts another; read once as editing starts.
+    continues: Boolean = false,
     onFocused: (String) -> Unit,
     onBlurred: (String) -> Unit = {},
     onUpdate: (Todo, Boolean) -> Unit,
     onDelete: () -> Unit,
+    // Text typed into the editor.
+    onEditText: (String) -> Unit = {},
     onSwipeDelete: () -> Unit = onDelete,
     onComplete: () -> Unit = { onUpdate(todo.copy(state = TodoState.DONE, snoozeUntil = null), true) },
     onSnooze: () -> Unit,
@@ -1133,6 +1227,10 @@ fun TodoItem(
     var fieldValue by remember(todo.id) { mutableStateOf(TextFieldValue(todo.text)) }
     // Tap offset into the text, or null if the tap missed it (→ caret to end).
     var caretFromTap by remember(todo.id) { mutableStateOf<Int?>(null) }
+    // Where the link under the tap leads, or null off one; a tap on a link opens it, not the editor.
+    var linkFromTap by remember(todo.id) { mutableStateOf<String?>(null) }
+    val uriHandler = LocalUriHandler.current
+    val currentOpenLink by rememberUpdatedState<(String) -> Unit>({ href -> runCatching { uriHandler.openUri(href) } })
     var textLayoutResult by remember(todo.id) { mutableStateOf<TextLayoutResult?>(null) }
     var editorLayoutResult by remember(todo.id) { mutableStateOf<TextLayoutResult?>(null) }
     val focusRequester = remember { FocusRequester() }
@@ -1148,11 +1246,10 @@ fun TodoItem(
     val currentTodo by rememberUpdatedState(todo)
     val currentSnoozed by rememberUpdatedState(snoozed)
     val currentOnUpdate by rememberUpdatedState(onUpdate)
-    val currentOnDelete by rememberUpdatedState(onDelete)
     val currentOnSwipeDelete by rememberUpdatedState(onSwipeDelete)
     val currentOnComplete by rememberUpdatedState(onComplete)
-    val currentFieldText by rememberUpdatedState(fieldValue.text)
     val currentOnSnooze by rememberUpdatedState(onSnooze)
+    val currentOnEditText by rememberUpdatedState(onEditText)
     // Long-press pin: haptic + toggle, no-op when onTogglePin is null.
     val currentOnPinLongPress by rememberUpdatedState<() -> Unit>({
         onTogglePin?.let { toggle ->
@@ -1317,6 +1414,14 @@ fun TodoItem(
         // Restore base slop inside the row so taps/long-press aren't dulled by the swipe's inflated slop.
         CompositionLocalProvider(LocalViewConfiguration provides baseViewConfig) {
         val rowColor = MaterialTheme.colorScheme.surfaceContainerLowest
+        // While editing, the text is plain, so its links have no actions.
+        val linkActions = remember(todo.text, editing) {
+            val hrefs = if (editing) emptyList() else findWebLinks(todo.text).map { it.href }.distinct()
+            hrefs.map { href ->
+                val name = if (hrefs.size > 1) " ${href.removePrefix("https://").removePrefix("http://")}" else ""
+                CustomAccessibilityAction("Open link$name") { currentOpenLink(href); true }
+            }
+        }
         Row(
             verticalAlignment = Alignment.Top,
             modifier = Modifier
@@ -1331,7 +1436,7 @@ fun TodoItem(
                         currentOnUpdate(currentTodo.restored(currentSnoozed), true)
                         true
                     }
-                    customActions = if (done) {
+                    val rowActions = if (done) {
                         listOf(restore, CustomAccessibilityAction("Delete") { currentOnSwipeDelete(); true })
                     } else {
                         listOf(
@@ -1339,18 +1444,24 @@ fun TodoItem(
                             if (snoozed) restore else CustomAccessibilityAction("Snooze") { currentOnSnooze(); true },
                         )
                     }
+                    customActions = rowActions + linkActions
                 }
                 // combinedClickable (not detectTapGestures) so taps arbitrate with the swipe/scroll parents.
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {
-                        if (!editing) enterEdit(caretFromTap ?: currentTodo.text.length)
+                        val link = linkFromTap
+                        if (!editing) {
+                            if (link != null) currentOpenLink(link) else enterEdit(caretFromTap ?: currentTodo.text.length)
+                        }
                         caretFromTap = null
+                        linkFromTap = null
                     },
                     onLongClick = {
                         currentOnPinLongPress()
                         caretFromTap = null
+                        linkFromTap = null
                     },
                 )
                 .padding(horizontal = 20.dp, vertical = 16.dp)
@@ -1393,27 +1504,12 @@ fun TodoItem(
             )
             Column(modifier = Modifier.weight(1f)) {
                 if (editing) {
+                    // Fixed for the whole edit: changing it restarts the keyboard's input mid-word.
+                    val imeAction = remember { if (continues) ImeAction.Next else ImeAction.Done }
                     val applyEdit: (TextFieldValue) -> Unit = { newValue ->
                         if (!newValue.text.contains('\n')) {
                             fieldValue = newValue
-                            // Only a plainly-active row drops its was-snoozed marker;
-                            // clearing it on a snoozed row would unsnooze it.
-                            val plainlyActive =
-                                currentTodo.state != TodoState.DONE && !currentSnoozed
-                            val wasSnoozeUntil = currentTodo.snoozeUntil
-                            val edited = if (plainlyActive && wasSnoozeUntil != null) {
-                                // Pin modifiedAt to the old unsnooze time so dropping
-                                // snoozeUntil doesn't sink the row to a stale modifiedAt.
-                                currentTodo.copy(
-                                    text = newValue.text,
-                                    snoozeUntil = null,
-                                    position = null,
-                                    modifiedAt = LocalDateTimeUtil.toEpochMillis(wasSnoozeUntil)
-                                )
-                            } else {
-                                currentTodo.copy(text = newValue.text)
-                            }
-                            currentOnUpdate(edited, false)
+                            currentOnEditText(newValue.text)
                         }
                     }
                     BasicTextField(
@@ -1432,22 +1528,18 @@ fun TodoItem(
                                 } else if (focusedThisSession) {
                                     editing = false
                                     onBlurred(todo.id)
-                                    if (currentFieldText.isEmpty()) {
-                                        currentOnDelete()
-                                    }
                                 }
                             },
                         textStyle = editorTextStyle,
                         visualTransformation = inlineStyle,
                         cursorBrush = SolidColor(colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(
-                            imeAction = if (isInFastComposeMode && fieldValue.text.isNotEmpty())
-                                ImeAction.Next else ImeAction.Done
-                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = imeAction),
                         keyboardActions = KeyboardActions(
                             onNext = {
-                                if (fieldValue.text.isNotEmpty()) {
+                                if (fieldValue.text.isNotBlank()) {
                                     onCreateNewTodo()
+                                } else {
+                                    focusManager.clearFocus()
                                 }
                             },
                             onDone = {
@@ -1492,7 +1584,7 @@ fun TodoItem(
                     Text(
                         text = if (todo.text.isEmpty()) AnnotatedString("Enter todo...")
                         else remember(todo.text, editorTextStyle.color, tagColor) {
-                            styledTodoText(todo.text, editorTextStyle.color, tagColor)
+                            styledTodoText(todo.text, editorTextStyle.color, tagColor, linkColor = tagColor)
                         },
                         style = if (todo.text.isEmpty()) placeholderTextStyle else editorTextStyle,
                         onTextLayout = { textLayoutResult = it },
@@ -1510,6 +1602,7 @@ fun TodoItem(
                                     )
                                     caretFromTap =
                                         textLayoutResult?.getOffsetForPosition(down.position)
+                                    linkFromTap = textLayoutResult?.let { webLinkAt(it, down.position) }
                                     val slop = viewConfiguration.touchSlop
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -1518,6 +1611,7 @@ fun TodoItem(
                                         if (!change.pressed) break
                                         if ((change.position - down.position).getDistance() > slop) {
                                             caretFromTap = null
+                                            linkFromTap = null
                                             break
                                         }
                                     }
