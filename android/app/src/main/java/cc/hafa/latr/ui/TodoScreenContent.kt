@@ -141,7 +141,7 @@ private const val ITEMS_BEFORE = 1
 
 /**
  * The lists of todos as inbox draws them: Active, Snoozed and Done in a pager, each under its large
- * title, in section cards, with tag bundles in Active; the floating bar of lists at the bottom (a
+ * title, edge to edge on the page's color, with tag bundles in Active; the floating bar of lists at the bottom (a
  * swipe along it pages), a round button for a new todo, the undo bar, and search at the bottom
  * over every todo. [todos] is null before the first snapshot (a spinner shows).
  */
@@ -705,7 +705,7 @@ private fun RefreshBox(onRefresh: () -> Unit, content: @Composable () -> Unit) {
             PullToRefreshDefaults.Indicator(
                 state = state,
                 isRefreshing = refreshing,
-                containerColor = paper.card,
+                containerColor = paper.container,
                 color = paper.accent,
                 modifier = Modifier.align(Alignment.TopCenter),
             )

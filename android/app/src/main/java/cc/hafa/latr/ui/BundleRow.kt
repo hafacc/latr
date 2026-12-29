@@ -17,9 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -173,7 +170,7 @@ private fun BundleHead(
                 onLongClick = onHold,
             )
             .semantics { customActions = talkBackActions }
-            .padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
     ) {
         TagMark()
         Column(modifier = Modifier.weight(1f)) {
@@ -225,7 +222,7 @@ private fun TagMark() {
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(MARK_SIZE)
-            .background(colors.accent.copy(alpha = MARK_TINT).compositeOver(colors.card), CircleShape),
+            .background(colors.accent.copy(alpha = MARK_TINT), CircleShape),
     ) {
         Text("#", color = colors.accent, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
     }
@@ -234,39 +231,22 @@ private fun TagMark() {
 /** The row under the open bundle's first todos: "Show N more". */
 @Composable
 internal fun BundleMore(hidden: Int, onShowAll: () -> Unit) {
-    val colors = paper
-    Column {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.separator))
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .clickable(role = Role.Button, onClick = onShowAll),
-        ) {
-            Text("Show $hidden more", color = colors.accent, fontWeight = FontWeight.Medium)
-        }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable(role = Role.Button, onClick = onShowAll),
+    ) {
+        Text("Show $hidden more", color = paper.accent, fontWeight = FontWeight.Medium)
     }
 }
 
 /** The open bundle's footer: Done all on its todos. */
 @Composable
 internal fun BundleFooter(onDoneAll: () -> Unit) {
-    Column {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(paper.separator))
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-            Spacer(Modifier.weight(1f))
-            DoneAllButton(onDoneAll)
-        }
-    }
-}
-
-/** A row inside the open bundle: a separator above it, as between its todos. */
-@Composable
-internal fun BundleMember(content: @Composable () -> Unit) {
-    Column {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(paper.separator))
-        content()
+    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        DoneAllButton(onDoneAll)
     }
 }
 

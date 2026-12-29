@@ -97,7 +97,7 @@ internal fun ViewBar(
                 .weight(1f)
                 .height(VIEW_BAR_HEIGHT)
                 .shadow(BAR_SHADOW, CircleShape)
-                .background(colors.card, CircleShape)
+                .background(colors.container, CircleShape)
                 .border(1.dp, colors.separator, CircleShape)
                 .then(tabsModifier)
                 .padding(4.dp)
@@ -124,7 +124,7 @@ internal fun ViewBar(
             modifier = Modifier
                 .size(VIEW_BAR_HEIGHT)
                 .shadow(BAR_SHADOW, CircleShape)
-                .background(colors.card, CircleShape)
+                .background(colors.container, CircleShape)
                 .border(1.dp, colors.separator, CircleShape)
                 .clip(CircleShape)
                 .clickable(role = Role.Button, onClick = onSearch)

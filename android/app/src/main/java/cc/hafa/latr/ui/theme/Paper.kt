@@ -5,7 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 
 /**
  * The colors the list, its rows and its bars are drawn in, named as inbox's theme names them and
@@ -15,23 +14,21 @@ import androidx.compose.ui.graphics.luminance
 data class Paper(
     /** behind the list */
     val page: Color,
-    /** a section card, a row, the bottom bar and the sheets */
-    val card: Color,
-    /** a row lifted while it is swiped */
+    /** an open bundle, the bottom bar and the sheets */
+    val container: Color,
+    /** a row being edited or lifted while it is swiped, and the tag bar */
     val raised: Color,
-    /** a row being edited */
-    val hover: Color,
     /** body text */
     val text: Color,
     /** headings, dates and other secondary text */
     val textSecondary: Color,
     /** the quietest text */
     val faint: Color,
-    /** a card's hairline edge */
+    /** the search field's edge */
     val border: Color,
     /** a stronger edge, the plain todo dot */
     val borderStrong: Color,
-    /** the line between rows */
+    /** the bottom bar's edge, and the line in a sheet */
     val separator: Color,
     /** the accent: pins, the current tab, links */
     val accent: Color,
@@ -41,8 +38,6 @@ data class Paper(
     val accentSoft: Color,
     /** done's color */
     val done: Color,
-    /** done's soft tint */
-    val doneSoft: Color,
     /** snooze's color */
     val snooze: Color,
     /** snooze's soft tint */
@@ -63,13 +58,10 @@ val paper: Paper
     @ReadOnlyComposable
     get() {
         val colors = MaterialTheme.colorScheme
-        val dark = colors.surface.luminance() < 0.5f
-        val card = if (dark) colors.surfaceContainer else colors.surfaceContainerLowest
         return Paper(
-            page = if (dark) colors.surfaceContainerLowest else colors.surfaceContainer,
-            card = card,
-            raised = if (dark) colors.surfaceContainerHigh else colors.surfaceContainerLowest,
-            hover = if (dark) colors.surfaceContainerHigh else colors.surfaceContainerLow,
+            page = colors.surface,
+            container = colors.surfaceContainer,
+            raised = colors.surfaceContainerHighest,
             text = colors.onSurface,
             textSecondary = colors.onSurfaceVariant,
             faint = colors.onSurfaceVariant.copy(alpha = 0.75f),
@@ -80,7 +72,6 @@ val paper: Paper
             onAccent = colors.onPrimary,
             accentSoft = colors.secondaryContainer,
             done = colors.primary,
-            doneSoft = colors.primaryContainer,
             snooze = colors.tertiary,
             snoozeSoft = colors.tertiaryContainer,
             onSnoozeSoft = colors.onTertiaryContainer,

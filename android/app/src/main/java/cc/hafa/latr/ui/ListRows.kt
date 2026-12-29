@@ -8,7 +8,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,11 +19,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import cc.hafa.latr.data.Todo
-import cc.hafa.latr.ui.theme.paper
 import cc.hafa.latr.util.Tags
 
 private val LIST_FADE = tween<Float>(LIST_MS)
@@ -62,7 +61,7 @@ private fun headerHeld(state: LazyListState, key: String): Boolean {
     return items.any { it.index > head.index && it.offset < head.offset + head.size }
 }
 
-/** [items] as the list's LazyColumn items, each piece in its section card. */
+/** [items] as the list's LazyColumn items. */
 @OptIn(ExperimentalFoundationApi::class)
 internal fun LazyListScope.listRows(items: List<ListItem>, frame: RowFrame, listState: LazyListState) {
     val dim = frame.dim
@@ -93,13 +92,7 @@ internal fun LazyListScope.listRows(items: List<ListItem>, frame: RowFrame, list
                     )
                 }
                 Box(Modifier.animateItem(LIST_FADE, ROW_MOVE, LIST_FADE)) {
-                    if (item.raised) {
-                        Piece(first = false, last = false, dim = dim, raised = true, part = RaisedPart.MIDDLE) {
-                            BundleMember(row)
-                        }
-                    } else {
-                        Piece(item.first, item.last, dim, content = row)
-                    }
+                    Piece(dim, raised = item.raised, content = row)
                 }
             }
             is ListItem.Bundle -> {
@@ -111,26 +104,24 @@ internal fun LazyListScope.listRows(items: List<ListItem>, frame: RowFrame, list
                     stickyHeader(key = item.key, contentType = "bundle") {
                         val held by remember(listState, item.key) { derivedStateOf { headerHeld(listState, item.key) } }
                         val shadow by animateDpAsState(if (held) RAISED_SHADOW else 0.dp, tween(DIM_MS), label = "heldShadow")
-                        Box(Modifier.zIndex(1f).then(if (held) Modifier.background(paper.page) else Modifier)) {
-                            Piece(item.first, item.last, dim, raised = true, part = RaisedPart.TOP, shadow = shadow, content = head)
-                        }
+                        Box(Modifier.zIndex(1f).shadow(shadow)) { Piece(dim, raised = true, content = head) }
                     }
                 } else {
                     item(key = item.key, contentType = "bundle") {
-                        Box(Modifier.animateItem(LIST_FADE, ROW_MOVE, LIST_FADE)) { Piece(item.first, item.last, dim, content = head) }
+                        Box(Modifier.animateItem(LIST_FADE, ROW_MOVE, LIST_FADE)) { Piece(dim, content = head) }
                     }
                 }
             }
             is ListItem.More -> item(key = item.key, contentType = "bundleMore") {
                 Box(Modifier.animateItem(LIST_FADE, ROW_MOVE, LIST_FADE)) {
-                    Piece(first = false, last = false, dim = dim, raised = true, part = RaisedPart.MIDDLE) {
+                    Piece(dim, raised = true) {
                         BundleMore(item.hidden, frame.showAll)
                     }
                 }
             }
             is ListItem.End -> item(key = item.key, contentType = "bundleEnd") {
                 Box(Modifier.animateItem(LIST_FADE, ROW_MOVE, LIST_FADE)) {
-                    Piece(first = false, last = true, dim = dim, raised = true, part = RaisedPart.BOTTOM) {
+                    Piece(dim, raised = true) {
                         BundleFooter { frame.bundleActions.doneAll(item.todos) }
                     }
                 }
