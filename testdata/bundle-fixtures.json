@@ -1,0 +1,837 @@
+{
+  "_doc": {
+    "about": "Tag bundles, ported from inbox's label bundles (label-group-fixtures.json `inbox` todo cases, bundle-fixtures.json `line`, label-tag-fixtures.json `keys`). Run by web utils/bundles.spec.ts and Android ui/BundleFixturesTest (America/New_York; times are local).",
+    "groups": "groupForFilter(todos, filter, now): `todos` are in the filter's list order, each {id, text, modified, pinned?, done?, snoozeUntil?}. Active: pinned todos go to Pinned, never into a bundle; the rest fold by tag key (a key on two or more of them becomes one bundle; a todo with several such keys joins the one on the most todos, ties by lower key in code-unit order; a key left under two gives its todos back and the choice is redone), each entry in the pastSection of its newest todo's Active key (an unsnoozed todo's unsnooze time), a bundle's todos in list order. A bundle's name is the spelling most of its todos use, the newest todo's when tied. Done and All head by pastSection of each todo's own key, Snoozed by futureSection of its snooze time; neither bundles. Entries are a todo id, or key=Name[ids] for a bundle.",
+    "keys": "tagKey(in): lower case, each run of anything but letters, digits, marks and '_' as one '-', '-' and '_' trimmed from each '/' part, empty parts dropped.",
+    "line": "bundleLine(texts): texts with style markers removed (plainText), trimmed, blank and repeated ones (exactly the same text) left out, the first 3 joined by \" · \"."
+  },
+  "now": "2026-11-02T11:50:00",
+  "groups": [
+    {
+      "name": "a bundle shows once, in the section of its newest todo, with its older todos",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "a",
+          "text": "Call mom",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "l1",
+          "text": "Buy milk #errand",
+          "modified": "2026-11-02T09:00:00"
+        },
+        {
+          "id": "b",
+          "text": "Read",
+          "modified": "2026-11-01T18:00:00"
+        },
+        {
+          "id": "l2",
+          "text": "#errand post office",
+          "modified": "2026-11-01T09:00:00"
+        },
+        {
+          "id": "l3",
+          "text": "Return books #Errand",
+          "modified": "2026-10-20T09:00:00"
+        },
+        {
+          "id": "c",
+          "text": "Plan trip",
+          "modified": "2026-10-15T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "a",
+            "errand=errand[l1,l2,l3]"
+          ]
+        },
+        {
+          "key": "yesterday",
+          "title": "Yesterday",
+          "entries": [
+            "b"
+          ]
+        },
+        {
+          "key": "month:2026-10",
+          "title": "October",
+          "entries": [
+            "c"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a section whose todos all moved into a bundle is left out",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "a",
+          "text": "Plain",
+          "modified": "2026-11-01T10:00:00"
+        },
+        {
+          "id": "l1",
+          "text": "#L one",
+          "modified": "2026-11-01T09:00:00"
+        },
+        {
+          "id": "l2",
+          "text": "#L two",
+          "modified": "2026-10-20T09:00:00"
+        },
+        {
+          "id": "l3",
+          "text": "#L three",
+          "modified": "2025-06-01T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "yesterday",
+          "title": "Yesterday",
+          "entries": [
+            "a",
+            "l=L[l1,l2,l3]"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the two-todo minimum counts across sections",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "l1",
+          "text": "#L one",
+          "modified": "2026-11-02T09:00:00"
+        },
+        {
+          "id": "l2",
+          "text": "#L two",
+          "modified": "2026-10-20T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "l=L[l1,l2]"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "one todo of a tag stays a row",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "a",
+          "text": "Plain",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "l1",
+          "text": "#L one",
+          "modified": "2026-11-02T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "a",
+            "l1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a pinned todo stays in Pinned and doesn't count toward a bundle",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "p",
+          "text": "#L pinned",
+          "modified": "2026-10-01T09:00:00",
+          "pinned": true
+        },
+        {
+          "id": "l1",
+          "text": "#L one",
+          "modified": "2026-11-02T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "pinned",
+          "title": "Pinned",
+          "entries": [
+            "p"
+          ]
+        },
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "l1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pinned todos sharing a tag stay apart in Pinned",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "p1",
+          "text": "#L one",
+          "modified": "2026-11-02T10:00:00",
+          "pinned": true
+        },
+        {
+          "id": "p2",
+          "text": "#L two",
+          "modified": "2026-11-02T09:00:00",
+          "pinned": true
+        },
+        {
+          "id": "a",
+          "text": "Plain",
+          "modified": "2026-11-02T08:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "pinned",
+          "title": "Pinned",
+          "entries": [
+            "p1",
+            "p2"
+          ]
+        },
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "a"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "two bundles each sit with their own newest todo",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "m1",
+          "text": "#M",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "l1",
+          "text": "#L",
+          "modified": "2026-11-01T09:00:00"
+        },
+        {
+          "id": "m2",
+          "text": "#M",
+          "modified": "2026-10-28T09:00:00"
+        },
+        {
+          "id": "l2",
+          "text": "#L",
+          "modified": "2026-10-20T09:00:00"
+        },
+        {
+          "id": "m3",
+          "text": "#M",
+          "modified": "2026-10-10T09:00:00"
+        },
+        {
+          "id": "l3",
+          "text": "#L",
+          "modified": "2026-09-01T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "m=M[m1,m2,m3]"
+          ]
+        },
+        {
+          "key": "yesterday",
+          "title": "Yesterday",
+          "entries": [
+            "l=L[l1,l2,l3]"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a todo with two tags joins the one on the most todos, and the other, left under two, gives its todo back",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "a1",
+          "text": "#a",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "t1",
+          "text": "#a #b",
+          "modified": "2026-11-02T09:30:00"
+        },
+        {
+          "id": "b1",
+          "text": "#b",
+          "modified": "2026-11-02T09:00:00"
+        },
+        {
+          "id": "t2",
+          "text": "#b",
+          "modified": "2026-11-02T08:30:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "a1",
+            "b=b[t1,b1,t2]"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a tie between tags goes to the lower key, whatever the order in the text",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "a1",
+          "text": "#a",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "t1",
+          "text": "#b #a",
+          "modified": "2026-11-02T09:30:00"
+        },
+        {
+          "id": "b1",
+          "text": "#b",
+          "modified": "2026-11-02T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "a=a[a1,t1]",
+            "b1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "keys tie by code unit, so an accented first letter sorts after z",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "z1",
+          "text": "#zoo",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "t1",
+          "text": "#élan #zoo",
+          "modified": "2026-11-02T09:30:00"
+        },
+        {
+          "id": "e1",
+          "text": "#élan",
+          "modified": "2026-11-02T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "zoo=zoo[z1,t1]",
+            "e1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bundle a todo made big enough, left under two, gives the todo back",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "a1",
+          "text": "#a",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "b1",
+          "text": "#a #b",
+          "modified": "2026-11-02T09:30:00"
+        },
+        {
+          "id": "t1",
+          "text": "#b",
+          "modified": "2026-11-02T09:00:00"
+        },
+        {
+          "id": "a2",
+          "text": "#a",
+          "modified": "2026-11-02T08:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "a=a[a1,b1,a2]",
+            "t1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bundle is named by the spelling most of its todos use",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "w1",
+          "text": "Plan #Work",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "w2",
+          "text": "Mail #work",
+          "modified": "2026-11-02T09:00:00"
+        },
+        {
+          "id": "w3",
+          "text": "Call #work",
+          "modified": "2026-11-02T08:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "work=work[w1,w2,w3]"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "spellings tied: the newest todo's names the bundle",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "w1",
+          "text": "Plan #Work",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "w2",
+          "text": "Mail #WORK",
+          "modified": "2026-11-02T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "work=Work[w1,w2]"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tags with the same key bundle together; a different key doesn't",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "r1",
+          "text": "#read-later",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "r2",
+          "text": "#Read--Later",
+          "modified": "2026-11-02T09:00:00"
+        },
+        {
+          "id": "r3",
+          "text": "#read_later",
+          "modified": "2026-11-02T08:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "read-later=read-later[r1,r2]",
+            "r3"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a nested tag is its own key",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "n1",
+          "text": "#work/projects",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "n2",
+          "text": "#Work/Projects",
+          "modified": "2026-11-02T09:00:00"
+        },
+        {
+          "id": "n3",
+          "text": "#work",
+          "modified": "2026-11-02T08:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "work/projects=work/projects[n1,n2]",
+            "n3"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a tag twice in one todo counts once",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "t1",
+          "text": "#a and #A",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "b",
+          "text": "Plain",
+          "modified": "2026-11-02T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "t1",
+            "b"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a todo back from a snooze sits, and bundles, at its unsnooze time",
+      "filter": "ACTIVE",
+      "todos": [
+        {
+          "id": "x",
+          "text": "#a",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "u",
+          "text": "#a",
+          "modified": "2026-10-01T09:00:00",
+          "snoozeUntil": "2026-11-02T09:00:00"
+        },
+        {
+          "id": "y",
+          "text": "Plain",
+          "modified": "2026-11-01T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "a=a[x,u]"
+          ]
+        },
+        {
+          "key": "yesterday",
+          "title": "Yesterday",
+          "entries": [
+            "y"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "done todos never bundle",
+      "filter": "DONE",
+      "todos": [
+        {
+          "id": "d1",
+          "text": "#a",
+          "modified": "2026-11-02T10:00:00",
+          "done": true
+        },
+        {
+          "id": "d2",
+          "text": "#a",
+          "modified": "2026-11-02T09:00:00",
+          "done": true
+        },
+        {
+          "id": "d3",
+          "text": "#a",
+          "modified": "2026-10-20T09:00:00",
+          "done": true
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "d1",
+            "d2"
+          ]
+        },
+        {
+          "key": "month:2026-10",
+          "title": "October",
+          "entries": [
+            "d3"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "snoozed todos never bundle, and head by when they wake",
+      "filter": "SNOOZED",
+      "todos": [
+        {
+          "id": "s1",
+          "text": "#a",
+          "modified": "2026-11-02T08:00:00",
+          "snoozeUntil": "2026-11-02T15:00:00"
+        },
+        {
+          "id": "s2",
+          "text": "#a",
+          "modified": "2026-11-02T08:00:00",
+          "snoozeUntil": "2026-11-02T20:00:00"
+        },
+        {
+          "id": "s3",
+          "text": "#a",
+          "modified": "2026-11-02T08:00:00",
+          "snoozeUntil": "2026-11-03T09:00:00"
+        },
+        {
+          "id": "s4",
+          "text": "#a",
+          "modified": "2026-11-02T08:00:00",
+          "snoozeUntil": "2026-11-20T09:00:00"
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "s1"
+          ]
+        },
+        {
+          "key": "tonight",
+          "title": "Tonight",
+          "entries": [
+            "s2"
+          ]
+        },
+        {
+          "key": "tomorrow",
+          "title": "Tomorrow",
+          "entries": [
+            "s3"
+          ]
+        },
+        {
+          "key": "month:2026-11",
+          "title": "November",
+          "entries": [
+            "s4"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "All never bundles",
+      "filter": "ALL",
+      "todos": [
+        {
+          "id": "a1",
+          "text": "#a",
+          "modified": "2026-11-02T10:00:00"
+        },
+        {
+          "id": "a2",
+          "text": "#a",
+          "modified": "2026-11-02T09:00:00",
+          "done": true
+        }
+      ],
+      "sections": [
+        {
+          "key": "today",
+          "title": "Today",
+          "entries": [
+            "a1",
+            "a2"
+          ]
+        }
+      ]
+    }
+  ],
+  "keys": [
+    {
+      "name": "spaces as hyphens",
+      "in": "Read Later",
+      "key": "read-later"
+    },
+    {
+      "name": "hyphen runs as one",
+      "in": "read--later",
+      "key": "read-later"
+    },
+    {
+      "name": "nesting kept",
+      "in": "Work/Projects",
+      "key": "work/projects"
+    },
+    {
+      "name": "punctuation as a hyphen",
+      "in": "Bills & Receipts",
+      "key": "bills-receipts"
+    },
+    {
+      "name": "no letter, no tag",
+      "in": "2024",
+      "key": "2024"
+    },
+    {
+      "name": "accents kept",
+      "in": "Café",
+      "key": "café"
+    },
+    {
+      "name": "edges trimmed",
+      "in": " Trim me! ",
+      "key": "trim-me"
+    },
+    {
+      "name": "empty parts dropped",
+      "in": "a/ /b",
+      "key": "a/b"
+    },
+    {
+      "name": "underscores kept inside",
+      "in": "_Read_Later_",
+      "key": "read_later"
+    },
+    {
+      "name": "digits inside a nested label",
+      "in": "2024/Taxes",
+      "key": "2024/taxes"
+    }
+  ],
+  "line": [
+    {
+      "name": "the first three, in order",
+      "texts": [
+        "Invoice",
+        "Buy milk",
+        "Receipt",
+        "Order shipped"
+      ],
+      "expect": "Invoice · Buy milk · Receipt"
+    },
+    {
+      "name": "a repeated subject shows once, and the next one takes its place",
+      "texts": [
+        "Build failed",
+        "Build failed",
+        "Call Ana",
+        "Build failed",
+        "Deploy done"
+      ],
+      "expect": "Build failed · Call Ana · Deploy done"
+    },
+    {
+      "name": "blank ones are left out, and each is trimmed",
+      "texts": [
+        "",
+        "  Lunch  ",
+        " ",
+        "Lunch",
+        "Pay rent"
+      ],
+      "expect": "Lunch · Pay rent"
+    },
+    {
+      "name": "a repeat differing in case is kept",
+      "texts": [
+        "Hello",
+        "hello"
+      ],
+      "expect": "Hello · hello"
+    },
+    {
+      "name": "nothing to name",
+      "texts": [
+        "",
+        " "
+      ],
+      "expect": ""
+    },
+    {
+      "name": "style markers are removed before comparing",
+      "texts": [
+        "*Buy* _milk_",
+        "Buy milk",
+        "Call #mom"
+      ],
+      "expect": "Buy milk · Call #mom"
+    }
+  ]
+}

@@ -1,8 +1,42 @@
+import { bundleByTag } from "./bundles";
 import { keyTime } from "./position";
+import {
+  futureSection,
+  pastSection,
+  pastSectionBounds,
+  type SectionHead,
+  sectionize,
+} from "./sections";
 import { activeKey, type Filter, isoToEpoch, ownKey, type Todo } from "./todo";
 
+/** An entry of a bucket: a todo on its own row, or the Active todos sharing a tag folded into a bundle. */
+export type GroupEntry =
+  | {
+      /** one todo */
+      kind: "todo";
+      /** the todo */
+      todo: Todo;
+    }
+  | {
+      /** todos sharing a tag */
+      kind: "bundle";
+      /** the tag's key (see `tagKey`) */
+      key: string;
+      /** the tag as most of its todos spell it, without `#` */
+      name: string;
+      /** its todos, in Active order */
+      todos: Todo[];
+    };
+
+/** One headed run of a list. */
 export type Bucket = {
+  /** key that identifies the heading */
+  key: string;
+  /** heading text */
   label: string;
+  /** its rows and bundles, in order */
+  entries: GroupEntry[];
+  /** every todo under the heading, bundles' todos in their place, in order */
   todos: Todo[];
   /** The Pinned bucket, which only pinned rows move within. */
   pinned: boolean;
@@ -12,84 +46,92 @@ export type Bucket = {
   ceiling: number | null;
 };
 
-function startOfDay(epoch: number): number {
-  const d = new Date(epoch);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
+function entryTodos(entry: GroupEntry): Todo[] {
+  return entry.kind === "todo" ? [entry.todo] : entry.todos;
 }
 
-function daysFrom(dayStart: number, days: number): number {
-  const d = new Date(dayStart);
-  d.setDate(d.getDate() + days);
-  return d.getTime();
+function bucket(
+  head: SectionHead,
+  entries: GroupEntry[],
+  bounds: { floor: number | null; ceiling: number | null },
+): Bucket {
+  return {
+    key: head.key,
+    label: head.title,
+    entries,
+    todos: entries.flatMap(entryTodos),
+    pinned: false,
+    ...bounds,
+  };
 }
 
-function groupByPastKey(
-  todos: readonly Todo[],
-  keyFn: (t: Todo) => string,
+function pastBuckets(
+  entries: readonly GroupEntry[],
+  keyOf: (todo: Todo) => string,
   now: number,
 ): Bucket[] {
-  const today = startOfDay(now);
-  const yesterday = daysFrom(today, -1);
-  const weekAgo = daysFrom(today, -6);
-  const buckets: Bucket[] = [
-    { ...makeBucket("Today"), floor: today },
-    { ...makeBucket("Yesterday"), floor: yesterday, ceiling: today },
-    { ...makeBucket("This week"), floor: weekAgo, ceiling: yesterday },
-    { ...makeBucket("Earlier"), floor: 0, ceiling: weekAgo },
-  ];
-  for (const t of todos) {
-    const at = keyTime(keyFn(t));
-    const bucket =
-      buckets.find((b) => b.floor !== null && at >= b.floor) ?? buckets[3];
-    bucket.todos.push(t);
-  }
-  return buckets.filter((b) => b.todos.length > 0);
-}
-
-function groupBySnoozeUntil(todos: readonly Todo[], now: number): Bucket[] {
-  const tomorrow = daysFrom(startOfDay(now), 1);
-  const dayAfter = daysFrom(tomorrow, 1);
-  const weekOut = daysFrom(tomorrow, 6);
-  const buckets = ["Later today", "Tomorrow", "This week", "Later"].map(
-    makeBucket,
+  return sectionize(entries, (entry) => {
+    const [first] = entryTodos(entry);
+    return pastSection(first ? keyTime(keyOf(first)) : now, now);
+  }).map((section) =>
+    bucket(section, section.items, pastSectionBounds(section.key, now)),
   );
-  for (const t of todos) {
-    if (!t.snoozeUntil) continue;
-    const at = isoToEpoch(t.snoozeUntil);
-    if (at < tomorrow) buckets[0].todos.push(t);
-    else if (at < dayAfter) buckets[1].todos.push(t);
-    else if (at < weekOut) buckets[2].todos.push(t);
-    else buckets[3].todos.push(t);
-  }
-  return buckets.filter((b) => b.todos.length > 0);
 }
 
-/** Buckets an already-sorted list, preserving order within each bucket. */
+function singles(todos: readonly Todo[]): GroupEntry[] {
+  return todos.map((todo) => ({ kind: "todo", todo }));
+}
+
+/**
+ * Buckets an already-sorted list, preserving its order.
+ *
+ * Active: Pinned on top, then the rest with todos sharing a tag folded into bundles (see
+ * `bundleByTag`), each entry under the `pastSection` of its newest todo's Active key. Done and
+ * All: `pastSection` of each row's own key. Snoozed: `futureSection` of each row's snooze time.
+ */
 export function groupForFilter(
   sorted: readonly Todo[],
   filter: Filter,
   now: number,
 ): Bucket[] {
   switch (filter) {
-    case "SNOOZED":
-      return groupBySnoozeUntil(sorted, now);
+    case "SNOOZED": {
+      const snoozed = sorted.filter((todo) => todo.snoozeUntil !== null);
+      return sectionize(snoozed, (todo) =>
+        futureSection(isoToEpoch(todo.snoozeUntil ?? ""), now),
+      ).map((section) =>
+        bucket(section, singles(section.items), { floor: null, ceiling: null }),
+      );
+    }
     case "ACTIVE": {
-      const pinned = sorted.filter((t) => t.pinned);
-      const rest = sorted.filter((t) => !t.pinned);
+      const pinned = sorted.filter((todo) => todo.pinned);
+      const rest = sorted.filter((todo) => !todo.pinned);
       const buckets: Bucket[] = [];
       if (pinned.length > 0) {
-        buckets.push({ ...makeBucket("Pinned"), todos: pinned, pinned: true });
+        buckets.push({
+          ...bucket({ key: "pinned", title: "Pinned" }, singles(pinned), {
+            floor: null,
+            ceiling: null,
+          }),
+          pinned: true,
+        });
       }
-      buckets.push(...groupByPastKey(rest, activeKey, now));
+      const entries: GroupEntry[] = bundleByTag(rest, (todo) => todo.text).map(
+        (entry) =>
+          entry.kind === "single"
+            ? { kind: "todo", todo: entry.item }
+            : {
+                kind: "bundle",
+                key: entry.key,
+                name: entry.name,
+                todos: entry.items,
+              },
+      );
+      buckets.push(...pastBuckets(entries, activeKey, now));
       return buckets;
     }
     case "DONE":
     case "ALL":
-      return groupByPastKey(sorted, ownKey, now);
+      return pastBuckets(singles(sorted), ownKey, now);
   }
-}
-
-function makeBucket(label: string): Bucket {
-  return { label, todos: [], pinned: false, floor: null, ceiling: null };
 }

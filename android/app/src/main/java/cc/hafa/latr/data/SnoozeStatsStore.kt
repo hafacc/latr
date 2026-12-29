@@ -285,7 +285,7 @@ class SnoozeStatsStore(
         val setUpserts = setIds.mapNotNull { id -> result.next.sets[id]?.let { SnoozeSetEntity(id, it.c, it.t) } }
         val slots = result.undoNearbyTod.keys + listOfNotNull(result.touchedTodSlot)
         val todUpserts = slots.mapNotNull { slot -> result.next.tod[slot]?.let { SnoozeTodEntity(slot, it.c, it.t) } }
-        dao.applyCommitChanges(setUpserts, null, todUpserts, null, null, null)
+        dao.applyCommitChanges(setUpserts, null, todUpserts, null)
     }
 
     private suspend fun persistRevert(result: CommitResult) {
@@ -297,7 +297,7 @@ class SnoozeStatsStore(
         val todUpserts = (result.undoNearbyTod + listOfNotNull(result.undoTodSnapshot?.let { slot?.to(it) }))
             .map { (todSlot, stat) -> SnoozeTodEntity(todSlot, stat.c, stat.t) }
         val todDelete = if (slot != null && result.undoTodSnapshot == null) slot else null
-        dao.applyCommitChanges(setUpserts, setDelete, todUpserts, todDelete, null, null)
+        dao.applyCommitChanges(setUpserts, setDelete, todUpserts, todDelete)
     }
 
     private fun increments(deltas: Map<String, Double>): Map<String, FieldValue> =

@@ -20,6 +20,7 @@ val Geist = FontFamily(
     geist(FontWeight.Normal),
     geist(FontWeight.Medium),
     geist(FontWeight.SemiBold),
+    geist(FontWeight.Bold),
 )
 
 private val base = Typography()

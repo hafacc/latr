@@ -19,3 +19,8 @@ export function isEditableTarget(target: EventTarget | null): boolean {
     el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable
   );
 }
+
+/** Whether a dialog is open, over which the page's own shortcuts do nothing. */
+export function dialogOpen(): boolean {
+  return document.querySelector("dialog[open]") !== null;
+}

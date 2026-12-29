@@ -2,6 +2,7 @@ package cc.hafa.latr.data
 
 import android.content.Context
 import androidx.core.content.edit
+import cc.hafa.latr.util.CornerSide
 import java.util.UUID
 
 class UserPreferences(context: Context) {
@@ -70,7 +71,15 @@ class UserPreferences(context: Context) {
             prefs.edit { putBoolean(KEY_LOCAL_TODOS_MOVED, value) }
         }
 
+    /** The bottom corner the round new-todo button sits in. */
+    var cornerSide: CornerSide
+        get() = if (prefs.getString(KEY_CORNER_SIDE, null) == CornerSide.LEFT.name) CornerSide.LEFT else CornerSide.RIGHT
+        set(value) {
+            prefs.edit { putString(KEY_CORNER_SIDE, value.name) }
+        }
+
     private companion object {
+        const val KEY_CORNER_SIDE = "corner_side"
         const val SNOOZE_IDENTITY_FILE = "snooze_identity"
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_LAST_CUSTOM_TARGET = "last_custom_target"

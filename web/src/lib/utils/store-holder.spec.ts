@@ -1,12 +1,22 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import { newTodo } from "./todo";
+import { newTodo, type Todo } from "./todo";
 
 type Fields = Record<string, unknown>;
+type Write = { id: string; fields: Fields };
 
 const account = new Map<string, Fields>();
+const batches: Write[][] = [];
+let commitBatch: (writes: Write[]) => Promise<void>;
 let deleteOnServer: () => Promise<void> = async () => {};
 let tellAuth: (user: { uid: string } | null) => void = () => {};
 let offline = false;
+let sendSnapshot: ((snap: unknown) => void) | null = null;
+
+function land(writes: Write[]): void {
+  for (const { id, fields } of writes) {
+    account.set(id, { ...account.get(id), ...fields });
+  }
+}
 
 function docs(): { id: string; data: () => Fields }[] {
   return [...account].map(([id, fields]) => ({ id, data: () => fields }));
@@ -23,6 +33,8 @@ mock.module("firebase/firestore", () => ({
   query: () => ({}),
   where: () => ({}),
   doc: (_parent: unknown, ...path: string[]) => ({ id: path.at(-1) }),
+  serverTimestamp: () => null,
+  setDoc: async () => {},
   getDocs: async () => ({ docs: docs() }),
   getDocsFromServer: async () => {
     if (offline) throw new Error("offline");
@@ -30,7 +42,23 @@ mock.module("firebase/firestore", () => ({
   },
   terminate: async () => {},
   clearIndexedDbPersistence: async () => {},
-  onSnapshot: () => () => {},
+  onSnapshot: (_query: unknown, ...rest: unknown[]) => {
+    sendSnapshot = rest.find((arg) => typeof arg === "function") as (
+      snap: unknown,
+    ) => void;
+    return () => {};
+  },
+  writeBatch: () => {
+    const writes: Write[] = [];
+    return {
+      set: (ref: { id: string }, fields: Fields) =>
+        writes.push({ id: ref.id, fields }),
+      commit: () => {
+        batches.push(writes);
+        return commitBatch(writes);
+      },
+    };
+  },
 }));
 mock.module("firebase/auth", () => ({
   ...realAuth,
@@ -54,18 +82,21 @@ mock.module("./firebase", () => ({
 }));
 
 const { TodoStoreHolder } = await import("./store-holder");
-const { LocalTodoStore } = await import("./todo-store");
+const { FirestoreTodoStore, LocalTodoStore } = await import("./todo-store");
 
 const saved = new Map<string, string>();
 const originalStorage = Object.getOwnPropertyDescriptor(
   globalThis,
   "localStorage",
 );
+const originalConsoleError = console.error;
 
 beforeEach(() => {
   saved.clear();
   account.clear();
+  batches.length = 0;
   offline = false;
+  commitBatch = async (writes) => land(writes);
   Object.assign(globalThis, { window: globalThis });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
@@ -79,6 +110,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
+  console.error = originalConsoleError;
   Reflect.deleteProperty(globalThis, "window");
   if (originalStorage) {
     Object.defineProperty(globalThis, "localStorage", originalStorage);
@@ -92,6 +124,47 @@ function openTab(): InstanceType<typeof LocalTodoStore> {
   store.hydrate();
   return store;
 }
+
+function accountStore(todos: Todo[]): InstanceType<typeof FirestoreTodoStore> {
+  for (const todo of todos) account.set(todo.id, { ...todo });
+  const store = new FirestoreTodoStore("me");
+  sendSnapshot?.({ docs: docs(), metadata: { fromCache: false } });
+  return store;
+}
+
+test("clearing done todos returns them before the server answers, and undo wins", async () => {
+  const done: Todo = { ...newTodo("done"), state: "DONE" };
+  const active = newTodo("active");
+  const store = accountStore([done, active]);
+  const answers: (() => void)[] = [];
+  commitBatch = (writes) =>
+    new Promise((resolve) => {
+      answers.push(() => {
+        land(writes);
+        resolve();
+      });
+    });
+  const cleared = store.clearAllDone();
+  expect(cleared).toEqual([done]);
+  expect(store.getTodos()).toEqual([active]);
+
+  const restoring = store.restoreMany(cleared);
+  expect(store.getTodos().map((todo) => todo.id)).toContain(done.id);
+  for (const answer of answers) answer();
+  await restoring;
+  expect(account.get(done.id)).toMatchObject({ text: "done", deleted: false });
+});
+
+test("a rejected clear is logged", async () => {
+  const logged = mock(() => {});
+  console.error = logged;
+  commitBatch = async () => {
+    throw new Error("rejected");
+  };
+  accountStore([{ ...newTodo("done"), state: "DONE" }]).clearAllDone();
+  await Bun.sleep(0);
+  expect(logged).toHaveBeenCalledTimes(1);
+});
 
 function signedIn(): InstanceType<typeof TodoStoreHolder> {
   const holder = new TodoStoreHolder();

@@ -87,17 +87,36 @@ describe("uiReducer", () => {
 });
 
 describe("undoWrites", () => {
+  const live = () => true;
+
+  test("a todo deleted since, on another device say, stays deleted", () => {
+    const [gone, kept] = [todo("a"), todo("b")];
+    expect(
+      undoWrites({ kind: "snooze", todos: [gone, kept] }, (id) => id === "b"),
+    ).toEqual({ put: [kept], remove: [], restore: [] });
+  });
+
   test("undoing a repeating complete restores the todo and deletes its copy", () => {
     const prior = todo("a");
     const copy = todo("b");
     expect(
-      undoWrites({ kind: "complete", todos: [prior], spawned: copy }),
+      undoWrites({ kind: "complete", todos: [prior], spawned: [copy] }, live),
     ).toEqual({ put: [prior], remove: [copy], restore: [] });
+  });
+
+  test("undoing a Pin all saves every todo back as it was", () => {
+    const first = todo("a");
+    const second = todo("b");
+    expect(undoWrites({ kind: "pin", todos: [first, second] }, live)).toEqual({
+      put: [first, second],
+      remove: [],
+      restore: [],
+    });
   });
 
   test("a plain complete only restores", () => {
     const prior = todo("a");
-    expect(undoWrites({ kind: "complete", todos: [prior] })).toEqual({
+    expect(undoWrites({ kind: "complete", todos: [prior] }, live)).toEqual({
       put: [prior],
       remove: [],
       restore: [],
@@ -106,7 +125,7 @@ describe("undoWrites", () => {
 
   test("a delete re-inserts", () => {
     const gone = todo("a");
-    expect(undoWrites({ kind: "delete", todos: [gone] })).toEqual({
+    expect(undoWrites({ kind: "delete", todos: [gone] }, () => false)).toEqual({
       put: [],
       remove: [],
       restore: [gone],

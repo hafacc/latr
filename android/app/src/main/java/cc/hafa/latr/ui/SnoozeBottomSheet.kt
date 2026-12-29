@@ -138,23 +138,27 @@ private fun buildMenuRows(
     partitions: List<SnoozeStatsSnapshot>,
     deep: List<SnoozeRow>,
     now: Instant,
+    repeats: Boolean,
 ): List<MenuRow> {
     val suggestions = SnoozeSuggestions.shownRows(deep)
     val rows = mutableListOf<MenuRow>()
     rows += suggestions.map { MenuRow.Suggestion(it) }
     SnoozeSuggestions.lastRow(partitions, now, suggestions)?.let { rows += MenuRow.Last(it) }
     rows += MenuRow.Custom
-    rows += MenuRow.Repeat
+    if (repeats) rows += MenuRow.Repeat
     return rows
 }
 
-/** [onSnoozeSelected] returns false if the pick was rejected (its time already passed); the sheet then stays open with refreshed rows. */
+/**
+ * [onSnoozeSelected] returns false if the pick was rejected (its time already passed); the sheet then stays open with
+ * refreshed rows. Without [onRepeatSaved] (a bundle's Snooze all) there is no Repeat row.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SnoozeBottomSheet(
     onDismiss: () -> Unit,
     onSnoozeSelected: (isoDateTime: String, source: String, pickedKey: String?, pickLogKey: String) -> Boolean,
-    onRepeatSaved: (Repeat) -> Unit,
+    onRepeatSaved: ((Repeat) -> Unit)?,
     partitions: List<SnoozeStatsSnapshot>,
     modifier: Modifier = Modifier,
     todoText: String = "",
@@ -171,14 +175,14 @@ fun SnoozeBottomSheet(
         }
     }
     val deep = remember(now, partitions, zone) { SnoozeSuggestions.rankDeep(partitions, now, zone) }
-    val rows = remember(deep, partitions, now) { buildMenuRows(partitions, deep, now) }
+    val rows = remember(deep, partitions, now) { buildMenuRows(partitions, deep, now, repeats = onRepeatSaved != null) }
     val quickTimes = remember(now, partitions) { SnoozeSuggestions.quickTimes(partitions, now) }
     var step by remember { mutableStateOf(SheetStep.MENU) }
     val today = LocalDate.ofInstant(now, zone)
     var draft by remember { mutableStateOf(initialDraft(repeat, today, quickTimes)) }
     val saveRepeat = { at: String ->
         val nowIso = localIso(System.currentTimeMillis(), zone)
-        onRepeatSaved(Repeat.anchored(draft.every, draft.unit, draft.weekday, draft.monthDay, at, nowIso))
+        onRepeatSaved?.invoke(Repeat.anchored(draft.every, draft.unit, draft.weekday, draft.monthDay, at, nowIso))
         onDismiss()
     }
     val datePickerState = rememberDatePickerState(
@@ -730,7 +734,7 @@ private fun SnoozeOptionsPreviewContent(
     partitions: List<SnoozeStatsSnapshot>,
 ) {
     val zone = ZoneId.systemDefault()
-    val rows = buildMenuRows(partitions, SnoozeSuggestions.rankDeep(partitions, now, zone), now)
+    val rows = buildMenuRows(partitions, SnoozeSuggestions.rankDeep(partitions, now, zone), now, repeats = true)
     Column(
         modifier = Modifier
             .fillMaxWidth()

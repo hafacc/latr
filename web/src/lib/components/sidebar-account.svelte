@@ -22,7 +22,8 @@ $effect(() => {
   const sidebar = root.closest("aside");
   function onLeave() {
     if (root.querySelector("dialog[open]")) return;
-    if (sidebar?.dataset.collapsed === "true") open = false;
+    if (document.documentElement.classList.contains("sidebar-collapsed"))
+      open = false;
   }
   document.addEventListener("mousedown", onDoc);
   document.addEventListener("keydown", onKey);
@@ -42,21 +43,22 @@ $effect(() => {
       open = !open;
     }}
     aria-expanded={open}
-    class="w-full flex items-center gap-2.5 h-11 px-2 rounded-[10px] text-sm text-text hover:bg-surface-hover transition-colors"
+    class="w-full flex items-center gap-3 h-12 px-1.5 rounded-full text-sm text-text hover:bg-surface-hover transition-colors"
     title={auth.user?.email ?? "Account"}
   >
     <Avatar user={auth.user} size="w-7 h-7" />
     <span
-      class="flex-1 min-w-0 text-left truncate font-medium group-data-[collapsed=true]/sidebar:hidden group-data-[collapsed=true]/sidebar:group-hover/sidebar:inline"
+      class="flex-1 min-w-0 text-left truncate font-medium sidebar-collapsed:hidden sidebar-collapsed:group-hover/sidebar:inline"
     >
       {auth.user ? (auth.user.displayName ?? auth.user.email) : "Sign in"}
     </span>
     <ChevronsUpDown
-      class="w-4 h-4 text-text-secondary shrink-0 group-data-[collapsed=true]/sidebar:hidden group-data-[collapsed=true]/sidebar:group-hover/sidebar:block"
+      class="w-4 h-4 text-text-secondary shrink-0 sidebar-collapsed:hidden sidebar-collapsed:group-hover/sidebar:block"
     />
   </button>
   {#if open}
     <div
+      data-popover
       class="absolute bottom-full mb-2 inset-x-0 rounded-[14px] bg-surface-raised shadow-pop z-30 animate-rise"
     >
       <AccountPanel

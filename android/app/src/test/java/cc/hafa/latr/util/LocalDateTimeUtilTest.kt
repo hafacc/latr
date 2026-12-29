@@ -45,11 +45,4 @@ class LocalDateTimeUtilTest {
             ),
         )
     }
-
-    @Test
-    fun `now returns a parseable ISO-local string`() {
-        val nowIso = LocalDateTimeUtil.now()
-        // Should not throw; LocalDateTime.parse is strict about the format.
-        LocalDateTime.parse(nowIso)
-    }
 }

@@ -7,15 +7,18 @@ import SnoozeMenu from "./snooze-menu.svelte";
 import StyledText from "./styled-text.svelte";
 
 let {
-  todoText,
-  repeat,
+  subtitle,
+  repeat = null,
   onPick,
   onRepeat,
   onClose,
 }: {
-  todoText: string;
-  repeat: Repeat | null;
-  onRepeat: (draft: RepeatDraft) => void;
+  /** what is being snoozed: the todo's text, or a bundle's name and count */
+  subtitle: string;
+  /** the todo's repeat rule */
+  repeat?: Repeat | null;
+  /** set the todo's repeat rule; without it the menu offers no Repeat row */
+  onRepeat?: (draft: RepeatDraft) => void;
   onPick: (
     epochMillis: number,
     source: SnoozeSource,
@@ -25,10 +28,7 @@ let {
 } = $props();
 
 let step = $state<"menu" | "custom" | "repeat">("menu");
-let repeatTimeStep = $state(false);
-const title = $derived(
-  step !== "repeat" ? "Snooze" : repeatTimeStep ? "Pick a time" : "Repeat",
-);
+const title = $derived(step === "repeat" ? "Repeat" : "Snooze");
 </script>
 
 <Sheet label={title} {onClose}>
@@ -38,8 +38,7 @@ const title = $derived(
         <button
           type="button"
           onclick={() => {
-            if (repeatTimeStep) repeatTimeStep = false;
-            else step = "menu";
+            step = "menu";
           }}
           aria-label="Back"
           class="w-7 h-7 flex items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover transition-colors"
@@ -52,16 +51,10 @@ const title = $derived(
       <h2 class="m-0 text-lg font-semibold">{title}</h2>
     {/if}
     <p class="m-0 mt-0.5 text-sm text-text-secondary truncate">
-      <StyledText text={todoText} />
+      <StyledText text={subtitle} />
     </p>
   </div>
-  {#if step === "repeat"}
-    <div class="px-1.5">
-      <SnoozeMenu {repeat} {onPick} {onRepeat} bind:step bind:repeatTimeStep />
-    </div>
-  {:else}
-    <div class="px-1.5" role="menu" aria-label="Snooze until">
-      <SnoozeMenu {repeat} {onPick} {onRepeat} bind:step />
-    </div>
-  {/if}
+  <div class="px-1.5">
+    <SnoozeMenu {repeat} {onPick} {onRepeat} inSheet bind:step />
+  </div>
 </Sheet>

@@ -34,9 +34,6 @@ interface TodoDao {
     @Update
     suspend fun update(todo: Todo)
 
-    @Delete
-    suspend fun delete(todo: Todo)
-
     @Query("SELECT * FROM todos WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): Todo?
 

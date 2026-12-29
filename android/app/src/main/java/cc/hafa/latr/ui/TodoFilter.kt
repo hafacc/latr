@@ -7,15 +7,18 @@ import cc.hafa.latr.util.LocalDateTimeUtil
 import cc.hafa.latr.util.Position
 import java.time.ZoneId
 
-enum class StatusFilter { ACTIVE, SNOOZED, DONE, ALL }
+/** The lists: search covers every todo, so there is no list of them all. */
+enum class StatusFilter { ACTIVE, SNOOZED, DONE }
 
+/** The lists in the bottom bar's order, as inbox's Inbox, Snoozed, Done. */
 val TAB_ORDER = listOf(
-    StatusFilter.SNOOZED,
     StatusFilter.ACTIVE,
+    StatusFilter.SNOOZED,
     StatusFilter.DONE,
-    StatusFilter.ALL,
 )
-const val DEFAULT_TAB = 1 // ACTIVE
+
+/** The page of [TAB_ORDER] the app opens on: Active. */
+const val DEFAULT_TAB = 0
 
 /** Snoozed-ness is derived, not stored: a live todo whose snooze time is still ahead. */
 fun Todo.isSnoozed(nowMillis: Long): Boolean =
@@ -29,8 +32,8 @@ fun Todo.ownKey(): String = position ?: (Position.timeKey(modifiedAt) + Position
 fun Todo.activeKey(zone: ZoneId = ZoneId.systemDefault()): String =
     snoozeUntil?.let { Position.timeKey(LocalDateTimeUtil.toEpochMillis(it, zone)) + ownKey() } ?: ownKey()
 
-/** The key a filter's list orders by, newest first (Snoozed orders by snooze time before it). */
-fun Todo.listKey(filter: StatusFilter, zone: ZoneId = ZoneId.systemDefault()): String =
+/** The key a filter's list orders by, newest first (Snoozed orders by snooze time before it); null is every todo, as search lists them. */
+fun Todo.listKey(filter: StatusFilter?, zone: ZoneId = ZoneId.systemDefault()): String =
     if (filter == StatusFilter.ACTIVE) activeKey(zone) else ownKey()
 
 /**
@@ -66,15 +69,19 @@ class HeldPlace {
     }
 }
 
-/** Pure filter+sort+search; ACTIVE floats pinned, SNOOZED goes by snooze time, then every list by [listKey] newest first. A query re-ranks by word-boundary prefix matches. */
+/**
+ * Pure filter+sort+search; ACTIVE floats pinned, SNOOZED goes by snooze time, then every list by
+ * [listKey] newest first; a null [filter] keeps every todo, as search does. A query re-ranks by
+ * word-boundary prefix matches.
+ */
 fun List<Todo>.filterAndSort(
-    filter: StatusFilter,
+    filter: StatusFilter?,
     searchQuery: String,
     nowMillis: Long,
 ): List<Todo> =
     filter { todo ->
         when (filter) {
-            StatusFilter.ALL -> true
+            null -> true
             StatusFilter.ACTIVE ->
                 todo.state != TodoState.DONE && !todo.isSnoozed(nowMillis)
 

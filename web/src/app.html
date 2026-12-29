@@ -16,6 +16,8 @@
       media="(prefers-color-scheme: dark)"
       content="#171615"
     />
+    <!-- A file, not inline: the CSP only allows the inline script SvelteKit adds. It holds the first paint until it has run. -->
+    <script src="%sveltekit.assets%/theme.js"></script>
     <link rel="manifest" href="%sveltekit.assets%/manifest.webmanifest" />
     <link rel="icon" href="%sveltekit.assets%/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="%sveltekit.assets%/apple-icon.png" />
