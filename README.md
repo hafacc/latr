@@ -4,6 +4,8 @@ A todo list for things to do latr. Native Android app and SvelteKit web client, 
 
 Live: https://latr.hafa.cc/
 
+Android beta: https://latr.hafa.cc/#beta
+
 ## Running locally
 
 Android:

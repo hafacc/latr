@@ -2,6 +2,7 @@
 <script lang="ts">
 import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
 import { getAuthState } from "../utils/auth.svelte";
+import { dialogOpen } from "../utils/keyboard";
 import AccountPanel from "./account-panel.svelte";
 import Avatar from "./avatar.svelte";
 
@@ -11,17 +12,18 @@ let root: HTMLDivElement;
 
 $effect(() => {
   if (!open) return;
+  // A window the menu opened (Privacy, Support, Android beta, Stats) leaves the menu open under it.
   function onDoc(e: MouseEvent) {
+    if (dialogOpen()) return;
     if (!root.contains(e.target as Node)) open = false;
   }
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape") open = false;
   }
-  // A collapsed sidebar shrinks back when the pointer leaves it; close with it,
-  // unless the pointer left for a window the menu opened (Privacy, Support, Stats).
+  // A collapsed sidebar shrinks back when the pointer leaves it; close with it.
   const sidebar = root.closest("aside");
   function onLeave() {
-    if (root.querySelector("dialog[open]")) return;
+    if (dialogOpen()) return;
     if (document.documentElement.classList.contains("sidebar-collapsed"))
       open = false;
   }
