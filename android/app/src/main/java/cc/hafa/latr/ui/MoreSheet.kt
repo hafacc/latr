@@ -103,7 +103,7 @@ internal fun MoreSheet(
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
-            containerColor = colors.card,
+            containerColor = colors.container,
             dragHandle = { BottomSheetDefaults.DragHandle() },
         ) {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {

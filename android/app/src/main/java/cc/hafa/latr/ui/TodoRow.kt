@@ -293,8 +293,8 @@ private fun TodoRowBody(
     val fill by animateColorAsState(
         when {
             highlighted -> colors.accentSoft
-            editing -> colors.hover
-            else -> colors.card
+            editing -> colors.raised
+            else -> colors.raised.copy(alpha = 0f)
         },
         label = "todoFill",
     )
@@ -359,7 +359,7 @@ private fun TodoRowBody(
                     linkFromTap = null
                 },
             )
-            .padding(start = 14.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 14.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
     ) {
         SelectDot(label = if (done) "Mark not done" else "Mark done", onTap = toggleDone) {
             TodoCheck(tick.value, snoozed = snoozed && !done, pinned = todo.pinned && !done)
@@ -516,12 +516,12 @@ private fun TodoRowBody(
             val until = todo.snoozeUntil?.let(LocalDateTimeUtil::toEpochMillis)
             when {
                 snoozed && until != null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Outlined.Schedule, contentDescription = null, tint = colors.onSnoozeSoft, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Outlined.Schedule, contentDescription = null, tint = colors.snooze, modifier = Modifier.size(14.dp))
                     Text(
                         remember(until, nowMillis) { formatWakeTime(until, nowMillis) },
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.onSnoozeSoft,
+                        color = colors.snooze,
                     )
                 }
                 done -> Text(

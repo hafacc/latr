@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
 /** How long a row taken out by its swipe takes to fade, before a swiped row still listed snaps back. */
 internal const val LIST_MS = 200
 
-/** How far a row lifts while it is swiped, and an open bundle above the list. */
+/** How far a row lifts while it is swiped, and a held bundle header over the rows scrolled under it. */
 internal val RAISED_SHADOW = 10.dp
 
 // A row swipe needs this multiple of the base touch slop, so a drag must be clearly horizontal to beat the list's scroll.

@@ -89,7 +89,7 @@ internal fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> 
                     .weight(1f)
                     .heightIn(min = 44.dp)
                     .clip(FIELD_SHAPE)
-                    .background(colors.card)
+                    .background(colors.container)
                     .border(1.dp, if (focused) colors.accent else colors.border, FIELD_SHAPE)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                         val _ = runCatching { focus.requestFocus() }
