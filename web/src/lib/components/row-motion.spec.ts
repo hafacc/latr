@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { ListedRows } from "./row-motion";
+import { ListedRows, MOST_MOVING } from "./row-motion";
 
 const node = {} as Element;
 const settled = () => new Promise<void>((resolve) => queueMicrotask(resolve));
@@ -38,4 +38,20 @@ test("rows Show more adds grow in, rows that go collapse out, and the rest stay"
   expect(listed.enter(node, "t0").duration).toBe(0);
   await settled();
   expect(listed.enter(node, "t3").duration).toBe(0);
+});
+
+test("many rows joining or leaving at once stay still", async () => {
+  const listed = new ListedRows();
+  const many = Array.from(
+    { length: MOST_MOVING + 1 },
+    (_, index) => `m${index}`,
+  );
+  listed.note(new Set(["t0"]));
+  await settled();
+  listed.note(new Set(["t0", ...many]));
+  expect(listed.enter(node, "m0").duration).toBe(0);
+  listed.note(new Set(["t0"]));
+  expect(listed.leave(node, "m0").duration).toBe(0);
+  listed.note(new Set());
+  expect(listed.leave(node, "t0").duration).toBeGreaterThan(0);
 });

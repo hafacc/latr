@@ -9,11 +9,10 @@ import {
   collection,
   doc,
   getDocs,
-  serverTimestamp,
   waitForPendingWrites,
-  writeBatch,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
+import { mergeDocs } from "./batches";
 import {
   auth,
   clearDbCache,
@@ -57,6 +56,8 @@ export class TodoStoreHolder {
   private storeUnsub: (() => void) | null = null;
   private unsubAuth: (() => void) | null = null;
   private user: User | null = null;
+  // Firebase asks the server about a saved sign-in before it says who is signed in.
+  private userKnown = !firebaseConfigured();
   // What a failed delete meant to keep, only in memory: the server may have deleted the account all the same.
   private kept: {
     uid: string;
@@ -79,12 +80,19 @@ export class TodoStoreHolder {
         if (u && u.uid !== prevUid) this.swapToFirestore(u.uid);
         // Also how a sign-out made in another tab reaches this one.
         else if (!u && prevUid !== null) void this.leaveAccount();
+        this.userKnown = true;
+        this.emit();
       });
     }
   }
 
   getStore(): TodoStore {
     return this.currentStore;
+  }
+
+  /** Whether the todos to show are known: whose they are, and that they have been read. */
+  isLoaded(): boolean {
+    return this.userKnown && this.currentStore.isLoaded();
   }
 
   getUser(): User | null {
@@ -200,6 +208,7 @@ export class TodoStoreHolder {
     this.snoozeStats.dispose();
     // Reset so a re-setup with the same uid re-swaps instead of reusing the disposed store.
     this.user = null;
+    this.userKnown = !firebaseConfigured();
     this.currentStore = this.localStore;
     this.listeners.clear();
   }
@@ -287,17 +296,12 @@ export class TodoStoreHolder {
       todosFromDocs(remoteSnap.docs).map((todo) => [todo.id, todo]),
     );
     const { toPush } = planMerge(local, remoteById);
-    if (toPush.length > 0) {
-      const batch = writeBatch(db());
-      for (const t of toPush) {
-        batch.set(
-          doc(col, t.id),
-          { ...toFirestoreFields(t), serverModifiedAt: serverTimestamp() },
-          { merge: true },
-        );
-      }
-      await batch.commit();
-    }
+    await mergeDocs(
+      toPush.map((todo) => ({
+        ref: doc(col, todo.id),
+        fields: toFirestoreFields(todo),
+      })),
+    );
     this.localStore.clear();
   }
 }

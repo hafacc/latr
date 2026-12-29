@@ -78,6 +78,25 @@ function pastBuckets(
   );
 }
 
+/** `buckets` cut to their first `limit` entries in all; a bucket's `todos` stay whole, so its count does too. */
+export function firstEntries(
+  buckets: readonly Bucket[],
+  limit: number,
+): Bucket[] {
+  const kept: Bucket[] = [];
+  let left = limit;
+  for (const whole of buckets) {
+    if (left <= 0) break;
+    kept.push(
+      whole.entries.length <= left
+        ? whole
+        : { ...whole, entries: whole.entries.slice(0, left) },
+    );
+    left -= whole.entries.length;
+  }
+  return kept;
+}
+
 function singles(todos: readonly Todo[]): GroupEntry[] {
   return todos.map((todo) => ({ kind: "todo", todo }));
 }

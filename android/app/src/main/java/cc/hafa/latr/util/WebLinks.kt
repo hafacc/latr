@@ -107,6 +107,8 @@ private fun linkAt(text: String, index: Int): WebLink? {
  */
 fun findWebLinks(text: String): List<WebLink> {
     val links = mutableListOf<WebLink>()
+    // Every address has one of these.
+    if ('.' !in text && "://" !in text) return links
     var index = 0
     while (index < text.length) {
         val before = text.getOrNull(index - 1)

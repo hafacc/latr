@@ -90,7 +90,18 @@ object Tags {
         return counts
     }
 
-    private fun names(text: String): Collection<String> {
+    private val knownNames = TextMemo(compute = ::readNames)
+    private val knownSpellings = TextMemo(compute = ::readSpellings)
+
+    /** Read the tags of [text] ahead, so [count] and [spellings] of it are quick later. */
+    fun prepare(text: String) {
+        names(text)
+        spellings(text)
+    }
+
+    private fun names(text: String): Collection<String> = if ('#' in text) knownNames[text] else emptyList()
+
+    private fun readNames(text: String): Collection<String> {
         val seen = LinkedHashMap<String, String>()
         for (span in parse(maskWebLinks(text))) {
             val name = text.substring(span.start + 1, span.end)
@@ -140,7 +151,9 @@ object Tags {
             .joinToString("/")
 
     /** The tags in [text] by [key], in tag order, each with its first spelling (without `#`). */
-    fun spellings(text: String): Map<String, String> {
+    fun spellings(text: String): Map<String, String> = if ('#' in text) knownSpellings[text] else emptyMap()
+
+    private fun readSpellings(text: String): Map<String, String> {
         val spellings = LinkedHashMap<String, String>()
         for (span in parse(maskWebLinks(text))) {
             val name = text.substring(span.start + 1, span.end)

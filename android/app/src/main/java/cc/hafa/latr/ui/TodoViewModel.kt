@@ -24,16 +24,20 @@ import cc.hafa.latr.util.LocalDateTimeUtil
 import cc.hafa.latr.util.Position
 import cc.hafa.latr.util.SnoozeStatsSnapshot
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.WhileSubscribed
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -55,8 +59,15 @@ class TodoViewModel(
     // Writes made here that [todos] doesn't show yet.
     private val unlisted = UnlistedWrites(LISTED_WAIT.inWholeMilliseconds)
 
+    // Read off the main thread, with the slow part of listing them done ahead.
+    private val storedTodos: Flow<List<Todo>> = storeHolder.store
+        .flatMapLatest { it.observeAll() }
+        .onEach { prepareLists(it) }
+        .flowOn(Dispatchers.Default)
+        .conflate()
+
     // null until the first snapshot; lets the UI show a spinner, not a false empty state.
-    val todos: StateFlow<List<Todo>?> = combine(storeHolder.store.flatMapLatest { it.observeAll() }, _fresh) { stored, fresh ->
+    val todos: StateFlow<List<Todo>?> = combine(storedTodos, _fresh) { stored, fresh ->
         if (fresh == null || stored.any { it.id == fresh.id }) stored else listOf(fresh) + stored
     }.onEach { unlisted.listed(it, System.currentTimeMillis()) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), null)
 

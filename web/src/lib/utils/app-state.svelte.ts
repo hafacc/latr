@@ -41,7 +41,7 @@ type EditStart = { id: string; text: string | null };
 /** The todo list and everything the screens share about it; made once in the root layout. */
 export class AppState {
   readonly holder = new TodoStoreHolder();
-  hydrated = $state(false);
+  #loaded = $state(false);
   // Nothing writes to a todo when its snooze lapses, so this has to advance itself.
   now = $state(Date.now());
   #stored = $state.raw<Todo[]>([]);
@@ -54,6 +54,8 @@ export class AppState {
       ? [fresh, ...this.#stored]
       : this.#stored;
   });
+  /** Whether no todos show only because they aren't known yet, so an empty list would be wrong. */
+  readonly loading = $derived(!this.#loaded && this.todos.length === 0);
   /** The tag key of the bundle open in Active, if any; one is open at a time. */
   openBundle = $state<string | null>(null);
   /** Whether the open bundle shows all its todos, not just its first few. */
@@ -68,6 +70,8 @@ export class AppState {
   };
   // Every tag in use, for completing one as it's typed.
   readonly tagCounts = $derived(countTags(this.todos.map((todo) => todo.text)));
+  /** The listed todos whose rows aren't drawn yet, which come after the drawn ones; the list sets it. */
+  undrawnIds: () => string[] = () => [];
   snoozePickLog = $state(false);
   #ui = $state.raw<UiState>(initialUi);
   // The todo New todo (or Enter in such a todo) started, while that edit lasts: Enter in it starts the next.
@@ -92,6 +96,7 @@ export class AppState {
     $effect(() => {
       const readTodos = () => {
         this.#stored = holder.getStore().getTodos();
+        this.#loaded = holder.isLoaded();
         this.syncing = holder.getStore().isSyncing();
       };
       const readStats = () => {
@@ -104,7 +109,6 @@ export class AppState {
       holder.hydrate();
       readTodos();
       readStats();
-      this.hydrated = true;
       return () => {
         unsubTodos();
         unsubStats();
@@ -422,7 +426,7 @@ export class AppState {
       undoneTodo(prior, this.#find(prior.id), now),
     );
     if (restore.length > 0) void store.restoreMany(restore);
-    if (remove.length > 0) void store.apply(put, remove);
+    if (remove.length > 0 || put.length > 1) void store.apply(put, remove);
     else for (const prior of put) void store.update(prior);
     if (entry.kind === "snooze" && entry.snoozeUndo) {
       this.holder.snoozeStats.undo(entry.snoozeUndo);

@@ -3,8 +3,14 @@
 import CheckCheck from "@lucide/svelte/icons/check-check";
 import { untrack } from "svelte";
 import { getAppState } from "../utils/app-state.svelte";
-import { type Bucket, type GroupEntry, groupForFilter } from "../utils/group";
+import {
+  type Bucket,
+  firstEntries,
+  type GroupEntry,
+  groupForFilter,
+} from "../utils/group";
 import { dialogOpen, isEditableTarget } from "../utils/keyboard";
+import { afterPaint, FIRST_ROWS, nextLimit } from "../utils/pieces";
 import {
   heldInPlace,
   matchesFilter,
@@ -81,6 +87,48 @@ const groups = $derived<Bucket[]>(
       ),
 );
 
+// A long list is drawn in pieces from the top, so drawing it never holds up the page; another list or search starts over.
+let limit = $derived.by(() => {
+  void app.filter;
+  void app.search;
+  return FIRST_ROWS;
+});
+const total = $derived(
+  ranked.length +
+    groups.reduce((count, bucket) => count + bucket.entries.length, 0),
+);
+let nearEnd = $state(false);
+const focusUndrawn = $derived(
+  app.focusId !== null && undrawnIds().includes(app.focusId),
+);
+$effect(() => {
+  const next = nextLimit(limit, total, nearEnd || focusUndrawn);
+  if (next === null) return;
+  return afterPaint(() => {
+    limit = next;
+  });
+});
+app.undrawnIds = undrawnIds;
+function undrawnIds(): string[] {
+  return [
+    ...ranked.slice(limit).map((todo) => todo.id),
+    ...groups
+      .flatMap((bucket) => bucket.entries)
+      .slice(limit)
+      .flatMap((entry) => (entry.kind === "todo" ? [entry.todo.id] : [])),
+  ];
+}
+function watchEnd(end: Element) {
+  const observer = new IntersectionObserver(
+    (entries) => {
+      nearEnd = entries.at(-1)?.isIntersecting ?? false;
+    },
+    { rootMargin: "0px 0px 2000px" },
+  );
+  observer.observe(end);
+  return () => observer.disconnect();
+}
+
 function entryKey(entry: GroupEntry): string {
   return entry.kind === "todo" ? entry.todo.id : `bundle:${entry.key}`;
 }
@@ -120,7 +168,7 @@ function sectionOf(bucket: Bucket): Section {
   };
 }
 
-const sections = $derived(groups.map(sectionOf));
+const sections = $derived(firstEntries(groups, limit).map(sectionOf));
 const bundleKeys = $derived(
   groups.flatMap((bucket) =>
     bucket.entries.flatMap((entry) =>
@@ -264,7 +312,7 @@ const emptyHint = $derived.by(() => {
     </h2>
   </div>
   <div class="flex flex-col rounded-card bg-surface shadow-card">
-    {#each ranked as todo (todo.id)}
+    {#each ranked.slice(0, limit) as todo (todo.id)}
       <div
         class={JOINED}
         data-move-key={todo.id}
@@ -276,72 +324,76 @@ const emptyHint = $derived.by(() => {
     {/each}
   </div>
 {:else}
-  <div class="relative">
-    {#each sections as section, sectionIndex (section.key)}
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div
-        onpointerdowncapture={awayFromBundle}
-        onmousedowncapture={awayFromBundle}
-        onclickcapture={awayFromBundle}
-        class={[
-          "flex items-end justify-between gap-2 px-5 pb-2.5 transition-opacity duration-200",
-          sectionIndex === 0 ? "h-9" : "h-14",
-          spotlight && "opacity-45",
-        ]}
-      >
-        <h2 class="text-[13px] font-semibold text-text-secondary">
-          {section.title}
-          <span class="ml-1 font-normal text-muted tabular-nums"
-            >{section.count}</span
-          >
-        </h2>
-        {#if section.doneAll}
-          {const ids = $derived(section.doneAll)}
-          <button
-            type="button"
-            onclick={() => app.completeAll(ids)}
-            aria-label={`Done all in ${section.title}`}
-            class="hit-target -mb-1 -mr-2.5 h-7 flex items-center gap-1.5 px-2.5 rounded-full text-[13px] font-medium text-text-secondary hover:bg-accent-soft hover:text-accent-strong focus-visible:bg-accent-soft focus-visible:text-accent-strong transition-colors"
-          >
-            <CheckCheck class="w-4 h-4" aria-hidden="true" />
-            Done all
-          </button>
-        {/if}
-      </div>
-      {#each section.chunks as chunk (chunk.key)}
-        {#if chunk.kind === "bundle"}
-          <div class="my-4">
-            <BundleRow
-              tag={chunk.bundle.key}
-              name={chunk.bundle.name}
-              todos={chunk.bundle.todos.map(live)}
-              open
-            />
-          </div>
-        {:else}
-          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div
-            onpointerdowncapture={awayFromBundle}
-            onmousedowncapture={awayFromBundle}
-            onclickcapture={awayFromBundle}
-            class={[
-              "flex flex-col rounded-card bg-surface shadow-card transition-opacity duration-200",
-              spotlight && "opacity-45",
-            ]}
-          >
-            {#each chunk.entries as entry (entryKey(entry))}
-              <div
-                class={JOINED}
-                data-move-key={entryKey(entry)}
-                in:rowIn={entryKey(entry)}
-                out:rowOut={entryKey(entry)}
-              >
-                {@render entryRow(entry)}
-              </div>
-            {/each}
-          </div>
-        {/if}
+  <!-- Another list replaces this one whole: its rows aren't joining or leaving. -->
+  {#key app.filter}
+    <div class="relative">
+      {#each sections as section, sectionIndex (section.key)}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div
+          onpointerdowncapture={awayFromBundle}
+          onmousedowncapture={awayFromBundle}
+          onclickcapture={awayFromBundle}
+          class={[
+            "flex items-end justify-between gap-2 px-5 pb-2.5 transition-opacity duration-200",
+            sectionIndex === 0 ? "h-9" : "h-14",
+            spotlight && "opacity-45",
+          ]}
+        >
+          <h2 class="text-[13px] font-semibold text-text-secondary">
+            {section.title}
+            <span class="ml-1 font-normal text-muted tabular-nums"
+              >{section.count}</span
+            >
+          </h2>
+          {#if section.doneAll}
+            {const ids = $derived(section.doneAll)}
+            <button
+              type="button"
+              onclick={() => app.completeAll(ids)}
+              aria-label={`Done all in ${section.title}`}
+              class="hit-target -mb-1 -mr-2.5 h-7 flex items-center gap-1.5 px-2.5 rounded-full text-[13px] font-medium text-text-secondary hover:bg-accent-soft hover:text-accent-strong focus-visible:bg-accent-soft focus-visible:text-accent-strong transition-colors"
+            >
+              <CheckCheck class="w-4 h-4" aria-hidden="true" />
+              Done all
+            </button>
+          {/if}
+        </div>
+        {#each section.chunks as chunk (chunk.key)}
+          {#if chunk.kind === "bundle"}
+            <div class="my-4">
+              <BundleRow
+                tag={chunk.bundle.key}
+                name={chunk.bundle.name}
+                todos={chunk.bundle.todos.map(live)}
+                open
+              />
+            </div>
+          {:else}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+            <div
+              onpointerdowncapture={awayFromBundle}
+              onmousedowncapture={awayFromBundle}
+              onclickcapture={awayFromBundle}
+              class={[
+                "flex flex-col rounded-card bg-surface shadow-card transition-opacity duration-200",
+                spotlight && "opacity-45",
+              ]}
+            >
+              {#each chunk.entries as entry (entryKey(entry))}
+                <div
+                  class={JOINED}
+                  data-move-key={entryKey(entry)}
+                  in:rowIn={entryKey(entry)}
+                  out:rowOut={entryKey(entry)}
+                >
+                  {@render entryRow(entry)}
+                </div>
+              {/each}
+            </div>
+          {/if}
+        {/each}
       {/each}
-    {/each}
-  </div>
+    </div>
+  {/key}
 {/if}
+<div aria-hidden="true" {@attach watchEnd}></div>

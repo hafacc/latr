@@ -23,8 +23,11 @@ object Position {
     fun keyTime(key: String): Long = key.take(TIME_DIGITS).toLong()
 
     /** An id as key text; the ending keeps a key from ending in the lowest character. */
-    fun idKey(id: String): String =
+    fun idKey(id: String): String = idKeys[id]
+
+    private val idKeys = TextMemo { id ->
         id.filter { it in '0'..'9' || it in 'a'..'z' || it in 'A'..'Z' }.lowercase() + "z"
+    }
 
     /** A saved position, or null when it isn't one this build can order by. */
     fun readPosition(value: Any?): String? =

@@ -114,20 +114,25 @@ function onArrowKey(e: KeyboardEvent) {
   if (hasModifier(e)) return;
   const target = e.target as HTMLElement | null;
   const row = target?.closest<HTMLElement>("[data-todo-id]");
-  const rows = Array.from(
-    document.querySelectorAll<HTMLElement>("[data-todo-id]"),
-  );
-  if (rows.length === 0) return;
+  // A todo not drawn yet takes the focus once its row is.
+  const ids = [
+    ...Array.from(
+      document.querySelectorAll<HTMLElement>("[data-todo-id]"),
+      (drawn) => drawn.dataset.todoId ?? "",
+    ),
+    ...app.undrawnIds(),
+  ];
+  if (ids.length === 0) return;
 
   // Not inside a todo row: wake from search into the first/last
   // row if the current target isn't something that owns arrow keys.
   if (!row) {
     if (isEditableTarget(target) || document.querySelector("[data-popover]"))
       return;
-    const pick = e.key === "ArrowDown" ? rows[0] : rows[rows.length - 1];
-    const id = pick.getAttribute("data-todo-id");
-    if (id) app.setFocus(id);
     e.preventDefault();
+    // The todo taking focus is still being drawn.
+    if (app.focusId && app.undrawnIds().includes(app.focusId)) return;
+    app.setFocus(e.key === "ArrowDown" ? ids[0] : ids[ids.length - 1]);
     return;
   }
 
@@ -146,10 +151,9 @@ function onArrowKey(e: KeyboardEvent) {
     const last = view.coordsAtPos(view.state.doc.length, -1);
     if (caret && last && caret.bottom < last.top + 1) return;
   }
-  const index = rows.indexOf(row);
+  const index = ids.indexOf(row.dataset.todoId ?? "");
   const nextIndex = e.key === "ArrowUp" ? index - 1 : index + 1;
-  if (nextIndex < 0 || nextIndex >= rows.length) return;
-  const id = rows[nextIndex].getAttribute("data-todo-id");
+  const id = ids[nextIndex];
   if (id) {
     const left = view.contentDOM.getBoundingClientRect().left;
     // CodeMirror keeps the column a run of up/down presses started from.
@@ -340,10 +344,10 @@ $effect(() => {
       class="flex-1 pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] md:px-12 pt-2 md:pt-4 pb-[calc(14rem+env(safe-area-inset-bottom))] md:pb-32"
     >
       <div class="w-full max-w-[760px] mx-auto">
-        {#if app.hydrated}
-          <TodoList />
-        {:else}
+        {#if app.loading}
           <ListSkeleton />
+        {:else}
+          <TodoList />
         {/if}
       </div>
     </div>

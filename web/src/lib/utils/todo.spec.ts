@@ -11,6 +11,7 @@ import {
   matchesFilter,
   rankBySearch,
   readState,
+  reuseTodos,
   sortForFilter,
   type Todo,
   todosFromDocs,
@@ -666,6 +667,49 @@ describe("todos on an email", () => {
     expect(todosFromDocs([latrDoc, emailDoc]).map((t) => t.id)).toEqual([
       "latr-1",
     ]);
+  });
+});
+
+describe("reuseTodos", () => {
+  const rule: Repeat = {
+    every: 1,
+    unit: "day",
+    weekday: 1,
+    monthDay: 1,
+    at: "09:00",
+    anchor: "2026-10-20",
+  };
+  const read = (seconds: number | null): Todo[] => [
+    {
+      ...todo({ id: "a" }),
+      serverModifiedAt: seconds === null ? null : new Timestamp(seconds, 5),
+      repeat: { ...rule },
+    },
+    todo({ id: "b", text: "two" }),
+  ];
+
+  test("the same todos read again are the same array", () => {
+    const before = read(1);
+    expect(reuseTodos(before, read(1))).toBe(before);
+  });
+
+  test("only a changed todo is a new object, its server time included", () => {
+    const before = read(null);
+    const after = reuseTodos(before, read(2));
+    expect(after).not.toBe(before);
+    expect(after[0]).not.toBe(before[0]);
+    expect(after[0]?.serverModifiedAt?.seconds).toBe(2);
+    expect(after[1]).toBe(before[1]);
+  });
+
+  test("a changed rule, a new order and a removal all show", () => {
+    const before = read(1);
+    const [first, second] = read(1);
+    if (!first || !second) throw new Error("expected two todos");
+    const changed = { ...first, repeat: { ...rule, every: 2 } };
+    expect(reuseTodos(before, [changed, second])[0]).toBe(changed);
+    expect(reuseTodos(before, [second, first])).toEqual([second, first]);
+    expect(reuseTodos(before, [first])).toEqual([first]);
   });
 });
 

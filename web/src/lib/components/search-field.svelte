@@ -2,6 +2,7 @@
 <script lang="ts">
 import Search from "@lucide/svelte/icons/search";
 import X from "@lucide/svelte/icons/x";
+import type { Snippet } from "svelte";
 import type { Attachment } from "svelte/attachments";
 import TagInput from "./tag-input.svelte";
 
@@ -14,6 +15,7 @@ let {
   shortcut = false,
   class: className = "",
   plain = false,
+  children,
 }: {
   /** the text searched for */
   value: string;
@@ -31,6 +33,8 @@ let {
   class?: string;
   /** no border or fill of its own, for a field inside another */
   plain?: boolean;
+  /** what it shows at its end, before the clear button or the shortcut */
+  children?: Snippet;
 } = $props();
 
 const inputId = $props.id();
@@ -68,6 +72,7 @@ const inputId = $props.id();
     class="flex-1 min-w-0 self-stretch"
     textClass="text-sm max-md:text-[16px] [&::-webkit-search-cancel-button]:hidden"
   />
+  {@render children?.()}
   {#if value}
     <button
       type="button"

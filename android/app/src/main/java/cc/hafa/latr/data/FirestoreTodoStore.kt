@@ -6,11 +6,14 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
@@ -34,7 +37,7 @@ class FirestoreTodoStore(
         // Tracked ourselves (not retryWhen's cumulative attempt) so onEach can reset it on a healthy emission.
         var failures = 0
         return callbackFlow {
-            val reg = liveOnly.addSnapshotListener { snap, err ->
+            val reg = liveOnly.addSnapshotListener(snapshotThread) { snap, err ->
                 // A delivered error terminates this listener; propagate so retryWhen
                 // re-collects and registers a fresh one.
                 if (err != null) close(err)
@@ -47,7 +50,7 @@ class FirestoreTodoStore(
                 }
             }
             awaitClose { reg.remove() }
-        }.onEach { failures = 0 }.retryWhen { cause, _ ->
+        }.conflate().onEach { failures = 0 }.retryWhen { cause, _ ->
             val backoff = minOf(
                 MAX_RETRY_DELAY,
                 BASE_RETRY_DELAY * (1 shl failures.coerceAtMost(RETRY_SHIFT_CAP)),
@@ -121,6 +124,9 @@ class FirestoreTodoStore(
 
     companion object {
         private const val TAG = "FirestoreTodoStore"
+
+        // Reads snapshots off the main thread; a single one, so they arrive in order.
+        private val snapshotThread: Executor = Executors.newSingleThreadExecutor()
         private val BASE_RETRY_DELAY = 1.seconds
         private val MAX_RETRY_DELAY = 30.seconds
         private const val RETRY_SHIFT_CAP = 5

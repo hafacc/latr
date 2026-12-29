@@ -50,7 +50,11 @@ $effect(() => {
     <span
       class="flex-1 min-w-0 text-left truncate font-medium sidebar-collapsed:hidden sidebar-collapsed:group-hover/sidebar:inline"
     >
-      {auth.user ? (auth.user.displayName ?? auth.user.email) : "Sign in"}
+      {#if auth.user}
+        {auth.user.displayName ?? auth.user.email}
+      {:else if auth.known}
+        Sign in
+      {/if}
     </span>
     <ChevronsUpDown
       class="w-4 h-4 text-text-secondary shrink-0 sidebar-collapsed:hidden sidebar-collapsed:group-hover/sidebar:block"

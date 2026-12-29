@@ -6,6 +6,8 @@ import type { TodoStoreHolder } from "./store-holder";
 /** The signed-in user and the account actions, with their failure messages. */
 export class AuthState {
   user = $state.raw<User | null>(null);
+  /** Whether Firebase has said who is signed in; until then `user` is null either way. */
+  known = $state(!firebaseConfigured());
   #holder: TodoStoreHolder;
 
   constructor(holder: TodoStoreHolder) {
@@ -15,6 +17,7 @@ export class AuthState {
       if (!firebaseConfigured()) return;
       return onAuthStateChanged(auth(), (user) => {
         this.user = user;
+        this.known = true;
       });
     });
 

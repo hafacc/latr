@@ -4,6 +4,7 @@ import cc.hafa.latr.testing.Fixtures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.management.ManagementFactory
 
 class InlineStyleFixturesTest {
     @Suppress("UNCHECKED_CAST")
@@ -27,9 +28,11 @@ class InlineStyleFixturesTest {
     @Test
     fun `adversarial long text parses in linear time`() {
         val text = "*a ".repeat(20_000) + "b_ ".repeat(20_000)
-        val started = System.nanoTime()
+        // CPU time, since a busy machine stretches clock time.
+        val threads = ManagementFactory.getThreadMXBean()
+        val started = threads.currentThreadCpuTime
         InlineStyle.parse(text)
-        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        val elapsedMs = (threads.currentThreadCpuTime - started) / 1_000_000
         assertTrue("took ${elapsedMs}ms", elapsedMs < 200)
     }
 }
