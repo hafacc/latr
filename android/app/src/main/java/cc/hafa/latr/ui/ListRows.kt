@@ -44,8 +44,8 @@ internal data class RowFrame(
     val composingId: String?,
     /** faded behind an open bundle, and how a tap closes it */
     val dim: Dim,
-    /** every tag in use, read only by the todo being edited */
-    val tagCounts: () -> Map<String, Tags.Known>,
+    /** every tag in use and when it last was, read only by the todo being edited */
+    val tagUses: () -> Map<String, Tags.Used>,
     /** what a todo's row asks for */
     val todoActions: TodoRowActions,
     /** what a bundle's row asks for */
@@ -88,7 +88,7 @@ internal fun LazyListScope.listRows(items: List<ListItem>, frame: RowFrame, list
                         actions = frame.todoActions,
                         continues = todo.id == frame.composingId,
                         highlighted = todo.id == frame.highlightedId,
-                        tagCounts = frame.tagCounts,
+                        tagUses = frame.tagUses,
                     )
                 }
                 Box(Modifier.animateItem(LIST_FADE, ROW_MOVE, LIST_FADE)) {

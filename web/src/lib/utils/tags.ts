@@ -57,21 +57,24 @@ export function typingTag(text: string, caret: number): TypedTag | null {
   return { start, prefix };
 }
 
-/** Tag names (without `#`) by lowercased name: the first spelling seen and how many texts use it. */
-export type TagCounts = Map<string, { name: string; count: number }>;
+/** A text that may hold tags, and when it last changed (epoch milliseconds), as a todo has. */
+export type TaggedText = { text: string; modifiedAt: number };
 
-/** How many of `texts` use each tag; a text counts once per tag. */
-export function countTags(texts: Iterable<string>): TagCounts {
-  const counts: TagCounts = new Map();
-  for (const text of texts) {
+/** Tag names (without `#`) by lowercased name: the first spelling seen and when a text last used it. */
+export type TagUses = Map<string, { name: string; usedAt: number }>;
+
+/** When each tag was last used: the newest `modifiedAt` of the `texts` holding it. */
+export function tagUses(texts: Iterable<TaggedText>): TagUses {
+  const uses: TagUses = new Map();
+  for (const { text, modifiedAt } of texts) {
     for (const name of tagNames(text)) {
       const key = name.toLowerCase();
-      const entry = counts.get(key);
-      if (entry) entry.count++;
-      else counts.set(key, { name, count: 1 });
+      const entry = uses.get(key);
+      if (entry) entry.usedAt = Math.max(entry.usedAt, modifiedAt);
+      else uses.set(key, { name, usedAt: modifiedAt });
     }
   }
-  return counts;
+  return uses;
 }
 
 function tagNames(text: string): Set<string> {
@@ -86,29 +89,29 @@ function tagNames(text: string): Set<string> {
 }
 
 /**
- * Known tags starting with `prefix` (ignoring case), most used first, then by name.
+ * Known tags starting with `prefix` (ignoring case), most recently used first, then by name.
  *
  * `ownText` is the saved text of the todo being edited: its tags are left out, being
  * there already (and so is the half-typed one it holds). A tag spelled exactly as typed
  * is left out too.
  */
 export function suggestTags(
-  counts: TagCounts,
+  uses: TagUses,
   ownText: string,
   prefix: string,
   limit = 5,
 ): string[] {
   const own = new Set([...tagNames(ownText)].map((name) => name.toLowerCase()));
   const wanted = prefix.toLowerCase();
-  const matches: { name: string; key: string; count: number }[] = [];
-  for (const [key, { name, count }] of counts) {
+  const matches: { name: string; key: string; usedAt: number }[] = [];
+  for (const [key, { name, usedAt }] of uses) {
     if (!own.has(key) && key.startsWith(wanted) && key !== wanted) {
-      matches.push({ name, key, count });
+      matches.push({ name, key, usedAt });
     }
   }
   matches.sort(
     (left, right) =>
-      right.count - left.count ||
+      right.usedAt - left.usedAt ||
       (left.key < right.key ? -1 : left.key > right.key ? 1 : 0),
   );
   return matches.slice(0, limit).map((match) => match.name);

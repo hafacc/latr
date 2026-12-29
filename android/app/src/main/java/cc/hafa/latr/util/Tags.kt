@@ -59,8 +59,8 @@ object Tags {
     /** A `#tag` being typed: [start] is its `#`, the caret ends the name typed so far. */
     data class Typed(val start: Int, val prefix: String)
 
-    /** A known tag: its first spelling seen (without `#`) and how many texts use it. */
-    data class Known(val name: String, val count: Int)
+    /** A tag in use: its first spelling seen (without `#`) and when a text last used it (epoch milliseconds). */
+    data class Used(val name: String, val usedAt: Long)
 
     /** The tag being typed at the caret: from its `#` to the caret, whatever follows; the name may still be empty. */
     fun typing(text: String, caret: Int): Typed? {
@@ -77,23 +77,23 @@ object Tags {
         return Typed(start, prefix)
     }
 
-    /** How many of [texts] use each tag, by lowercased name; a text counts once per tag. */
-    fun count(texts: Iterable<String>): Map<String, Known> {
-        val counts = LinkedHashMap<String, Known>()
-        for (text in texts) {
+    /** When each tag was last used, by lowercased name: the newest time of the [texts] (text, time changed) holding it. */
+    fun uses(texts: Iterable<Pair<String, Long>>): Map<String, Used> {
+        val uses = LinkedHashMap<String, Used>()
+        for ((text, modifiedAt) in texts) {
             for (name in names(text)) {
                 val key = name.lowercase()
-                val known = counts[key]
-                counts[key] = known?.copy(count = known.count + 1) ?: Known(name, 1)
+                val used = uses[key]
+                uses[key] = used?.copy(usedAt = maxOf(used.usedAt, modifiedAt)) ?: Used(name, modifiedAt)
             }
         }
-        return counts
+        return uses
     }
 
     private val knownNames = TextMemo(compute = ::readNames)
     private val knownSpellings = TextMemo(compute = ::readSpellings)
 
-    /** Read the tags of [text] ahead, so [count] and [spellings] of it are quick later. */
+    /** Read the tags of [text] ahead, so [uses] and [spellings] of it are quick later. */
     fun prepare(text: String) {
         names(text)
         spellings(text)
@@ -111,18 +111,18 @@ object Tags {
     }
 
     /**
-     * Known tags starting with [prefix] (ignoring case), most used first, then by name.
+     * Known tags starting with [prefix] (ignoring case), most recently used first, then by name.
      *
      * [ownText] is the saved text of the todo being edited: its tags are left out, being
      * there already (and so is the half-typed one it holds). A tag spelled exactly as typed
      * is left out too.
      */
-    fun suggest(counts: Map<String, Known>, ownText: String, prefix: String, limit: Int = 5): List<String> {
+    fun suggest(uses: Map<String, Used>, ownText: String, prefix: String, limit: Int = 5): List<String> {
         val own = names(ownText).map { it.lowercase() }.toSet()
         val wanted = prefix.lowercase()
-        return counts.entries
+        return uses.entries
             .filter { (key, _) -> key !in own && key.startsWith(wanted) && key != wanted }
-            .sortedWith(compareByDescending<Map.Entry<String, Known>> { it.value.count }.thenBy { it.key })
+            .sortedWith(compareByDescending<Map.Entry<String, Used>> { it.value.usedAt }.thenBy { it.key })
             .take(limit)
             .map { it.value.name }
     }

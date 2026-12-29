@@ -181,9 +181,9 @@ fun TodoScreenContent(
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val haptics = LocalHapticFeedback.current
-    val tagCounts = remember(todos) { Tags.count(todos.orEmpty().map { it.text }) }
-    val currentTagCounts by rememberUpdatedState(tagCounts)
-    val tagCountsNow = remember { { currentTagCounts } }
+    val tagUses = remember(todos) { Tags.uses(todos.orEmpty().map { it.text to it.modifiedAt }) }
+    val currentTagUses by rememberUpdatedState(tagUses)
+    val tagUsesNow = remember { { currentTagUses } }
     // Keyed by the todo offering them, so a row closing can't clear the next row's.
     var tagSuggestions by remember { mutableStateOf<Pair<String, TagSuggestions>?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -495,7 +495,7 @@ fun TodoScreenContent(
             highlightedId = highlightedId,
             composingId = composingId,
             dim = Dim(dimmed = filter == StatusFilter.ACTIVE && openBundle != null, close = closeBundle),
-            tagCounts = tagCountsNow,
+            tagUses = tagUsesNow,
             todoActions = todoActions,
             bundleActions = bundleActions,
             showAll = showAllTodos,

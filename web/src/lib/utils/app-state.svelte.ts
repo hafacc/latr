@@ -18,7 +18,7 @@ import {
   undoWrites,
 } from "./store";
 import { TodoStoreHolder } from "./store-holder";
-import { countTags } from "./tags";
+import { tagUses } from "./tags";
 import {
   activeKey,
   epochToIso,
@@ -69,8 +69,8 @@ export class AppState {
   offerTags = (offer: TagOffer | null, previous: TagOffer | null): void => {
     if (offer || this.tagOffer === previous) this.tagOffer = offer;
   };
-  // Every tag in use, for completing one as it's typed.
-  readonly tagCounts = $derived(countTags(this.todos.map((todo) => todo.text)));
+  // Every tag in use and when it last was, for completing one as it's typed.
+  readonly tagUses = $derived(tagUses(this.todos));
   /** The listed todos whose rows aren't drawn yet, which come after the drawn ones; the list sets it. */
   undrawnIds: () => string[] = () => [];
   snoozePickLog = $state(false);
