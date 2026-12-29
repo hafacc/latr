@@ -84,9 +84,9 @@ const railPadding =
     class="flex-1 min-h-0 -m-1 mt-3 p-1 overflow-y-auto overflow-x-hidden [scrollbar-width:none] flex flex-col gap-0.5"
   >
     {#each VIEWS as view (view)}
-      {@const { label, icon: Icon } = VIEW_META[view]}
-      {@const active = view === filter}
-      {@const count = counts[view]}
+      {const { label, icon: Icon } = $derived(VIEW_META[view])}
+      {const active = $derived(view === filter)}
+      {const count = $derived(counts[view])}
       <button
         type="button"
         onmousedown={(event) => {

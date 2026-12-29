@@ -243,7 +243,7 @@ private fun TodoRowBody(
     // Where the link under the tap leads, or null off one; a tap on a link opens it, not the editor.
     var linkFromTap by remember(todo.id) { mutableStateOf<String?>(null) }
     val uriHandler = LocalUriHandler.current
-    val currentOpenLink by rememberUpdatedState<(String) -> Unit>({ href -> runCatching { uriHandler.openUri(href) } })
+    val currentOpenLink by rememberUpdatedState<(String) -> Unit>({ href -> val _ = runCatching { uriHandler.openUri(href) } })
     var textLayoutResult by remember(todo.id) { mutableStateOf<TextLayoutResult?>(null) }
     var editorLayoutResult by remember(todo.id) { mutableStateOf<TextLayoutResult?>(null) }
     val focusRequester = remember { FocusRequester() }
@@ -285,7 +285,7 @@ private fun TodoRowBody(
         if (editing) {
             // Wait a frame so the just-composed field's FocusRequester is attached.
             withFrameNanos { }
-            runCatching { focusRequester.requestFocus() }
+            val _ = runCatching { focusRequester.requestFocus() }
         }
     }
 
@@ -389,6 +389,7 @@ private fun TodoRowBody(
                 val enter = {
                     if (imeAction == ImeAction.Next && fieldValue.text.isNotBlank()) currentActions.createAbove() else focusManager.clearFocus()
                 }
+                @Suppress("DEPRECATION") // The state-based field has no VisualTransformation.
                 BasicTextField(
                     value = fieldValue,
                     onValueChange = { newValue ->

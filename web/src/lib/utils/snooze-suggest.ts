@@ -948,13 +948,7 @@ export function formatClock(epoch: number): string {
 }
 
 export type DayPhrase =
-  | "today"
-  | "tomorrow"
-  | "inDays"
-  | "inWeeks"
-  | "this"
-  | "next"
-  | "calendar";
+  "today" | "tomorrow" | "inDays" | "inWeeks" | "this" | "next" | "calendar";
 
 /** "Today" is the calendar day but the target's day follows the 05:00 rule, so 09:00 seen at 04:50 is "this morning". */
 export function dayPhraseOf(

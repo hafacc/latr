@@ -67,7 +67,7 @@ internal fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> 
     val tagStyle = remember(textColor, tagColor) { InlineStyleTransformation(textColor, tagColor, tagsOnly = true) }
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        runCatching { focus.requestFocus() }
+        val _ = runCatching { focus.requestFocus() }
     }
     val edge = colors.border
     Column(
@@ -92,13 +92,14 @@ internal fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> 
                     .background(colors.card)
                     .border(1.dp, if (focused) colors.accent else colors.border, FIELD_SHAPE)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                        runCatching { focus.requestFocus() }
+                        val _ = runCatching { focus.requestFocus() }
                     }
                     .padding(horizontal = 12.dp),
             ) {
                 if (query.isEmpty()) {
                     Text("Search todos", color = colors.textSecondary, style = MaterialTheme.typography.bodyLarge)
                 }
+                @Suppress("DEPRECATION") // The state-based field has no VisualTransformation.
                 BasicTextField(
                     value = query,
                     onValueChange = onQuery,

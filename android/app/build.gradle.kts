@@ -24,7 +24,9 @@ fun signingSetting(name: String): String? =
 
 android {
     namespace = "cc.hafa.latr"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "cc.hafa.latr"

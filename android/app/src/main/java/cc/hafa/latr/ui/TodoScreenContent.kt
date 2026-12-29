@@ -195,8 +195,8 @@ fun TodoScreenContent(
     val pagerState = rememberPagerState(initialPage = savedPage) { TAB_ORDER.size }
     val statusFilter = TAB_ORDER[pagerState.settledPage]
     val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 300.dp, behind = 150.dp) }
-    val listStates = TAB_ORDER.map { rememberLazyListState(cacheWindow) }
-    val searchListState = rememberLazyListState(cacheWindow)
+    val listStates = TAB_ORDER.map { rememberLazyListState() }
+    val searchListState = rememberLazyListState()
     // The lists shown before, which Back returns through.
     val history = remember { mutableStateListOf<Int>() }
     var goingBack by remember { mutableStateOf(false) }
@@ -509,6 +509,7 @@ fun TodoScreenContent(
         val count = if (todos == null) null else items.sumOf { it.todoCount() }
         LazyColumn(
             state = listState,
+            cacheWindow = cacheWindow,
             contentPadding = PaddingValues(bottom = endClear),
             modifier = Modifier
                 .fillMaxSize()

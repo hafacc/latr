@@ -126,8 +126,8 @@ const plainClass =
     ]}
   >
     {#each VIEWS as view (view)}
-      {@const { label, icon: Icon } = VIEW_META[view]}
-      {@const current = app.filter === view}
+      {const { label, icon: Icon } = $derived(VIEW_META[view])}
+      {const current = $derived(app.filter === view)}
       <button
         type="button"
         aria-current={current ? "page" : undefined}
