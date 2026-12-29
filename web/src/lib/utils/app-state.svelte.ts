@@ -61,6 +61,7 @@ export class AppState {
   /** Whether the open bundle shows all its todos, not just its first few. */
   bundleShowsAll = $state(false);
   syncing = $state(false);
+  deletingAccount = $state(false);
   // The bar above a phone's keyboard shows these while a tag is typed.
   tagOffer = $state.raw<TagOffer | null>(null);
 
@@ -98,6 +99,7 @@ export class AppState {
         this.#stored = holder.getStore().getTodos();
         this.#loaded = holder.isLoaded();
         this.syncing = holder.getStore().isSyncing();
+        this.deletingAccount = holder.isDeletingAccount();
       };
       const readStats = () => {
         this.#partitions = holder.snoozeStats.getPartitions();

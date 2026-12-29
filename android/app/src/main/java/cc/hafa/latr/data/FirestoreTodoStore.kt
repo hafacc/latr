@@ -6,6 +6,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlin.time.Duration.Companion.seconds
@@ -64,7 +65,7 @@ class FirestoreTodoStore(
 
     /** Every todo of the account, deleted ones too. */
     suspend fun snapshotWithTombstones(): List<Todo> {
-        val snap = collection.get().await()
+        val snap = collection.get(Source.SERVER).await()
         return snap.documents.mapNotNull { doc ->
             Todo.fromStored(doc.id, doc.data ?: emptyMap())
         }

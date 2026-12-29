@@ -12,15 +12,28 @@ const DAILY: Repeat = {
   anchor: "2026-10-20",
 };
 
+const STORAGE_KEY = "latr:todos:v1";
 const saved = new Map<string, string>();
+let storageFails = false;
+
+function checkStorage(): void {
+  if (storageFails) throw new Error("storage is off");
+}
 
 beforeEach(() => {
   saved.clear();
+  storageFails = false;
   Object.assign(globalThis, {
     window: globalThis,
     localStorage: {
-      getItem: (key: string) => saved.get(key) ?? null,
-      setItem: (key: string, value: string) => saved.set(key, value),
+      getItem: (key: string) => {
+        checkStorage();
+        return saved.get(key) ?? null;
+      },
+      setItem: (key: string, value: string) => {
+        checkStorage();
+        saved.set(key, value);
+      },
       removeItem: (key: string) => saved.delete(key),
     },
   });
@@ -47,7 +60,6 @@ describe("LocalTodoStore", () => {
       occurrence: "2026-10-21T09:00:00",
     };
     await store.insert(todo);
-    store.flush();
     const [back] = reload().getTodos();
     expect(back.repeat).toEqual(DAILY);
     expect(back.repeatSpawned).toBe(true);
@@ -56,7 +68,7 @@ describe("LocalTodoStore", () => {
 
   test("a row saved by an older build reads as a one-off", () => {
     saved.set(
-      "latr:todos:v1",
+      STORAGE_KEY,
       JSON.stringify([{ id: "a", text: "x", state: "ACTIVE", deleted: false }]),
     );
     const [back] = reload().getTodos();
@@ -78,8 +90,91 @@ describe("LocalTodoStore", () => {
     expect(
       store.getWithTombstones().find((t) => t.id === "copy")?.deleted,
     ).toBe(true);
-    // An unsaved write would fire after afterAll removes localStorage.
-    store.flush();
+  });
+});
+
+describe("LocalTodoStore in two tabs", () => {
+  const texts = (store: LocalTodoStore): string[] =>
+    store
+      .getTodos()
+      .map((todo) => todo.text)
+      .sort();
+
+  // Browsers send this only to the tabs that didn't make the change.
+  function notify(): void {
+    window.dispatchEvent(
+      Object.assign(new Event("storage"), { key: STORAGE_KEY }),
+    );
+  }
+
+  test("both keep what the other adds", async () => {
+    const [one, two] = [reload(), reload()];
+    await one.insert(newTodo("one"));
+    await two.insert(newTodo("two"));
+    expect(texts(reload())).toEqual(["one", "two"]);
+  });
+
+  test("typing in one keeps the other's change to another todo", async () => {
+    const [typed, other] = [newTodo("typed"), newTodo("other")];
+    await reload().apply([typed, other], []);
+    const [one, two] = [reload(), reload()];
+    await one.update({ ...typed, text: "typed m" });
+    await two.update({ ...other, text: "changed" });
+    await one.update({ ...typed, text: "typed more" });
+    expect(texts(reload())).toEqual(["changed", "typed more"]);
+  });
+
+  test("a delete outlives the other's later changes", async () => {
+    const [gone, kept] = [newTodo("gone"), newTodo("kept")];
+    await reload().apply([gone, kept], []);
+    const [one, two] = [reload(), reload()];
+    await one.delete(gone);
+    await two.update({ ...kept, text: "edited" });
+    await two.update({ ...gone, text: "typed late" });
+    const after = reload();
+    expect(texts(after)).toEqual(["edited"]);
+    expect(
+      after.getWithTombstones().find((todo) => todo.id === gone.id)?.deleted,
+    ).toBe(true);
+  });
+
+  test("one shows the other's changes, until disposed", async () => {
+    const [one, two] = [reload(), reload()];
+    let changes = 0;
+    one.subscribe(() => changes++);
+    await two.insert(newTodo("two"));
+    notify();
+    expect(texts(one)).toEqual(["two"]);
+    expect(changes).toBe(1);
+    one.dispose();
+    await two.insert(newTodo("three"));
+    notify();
+    expect(texts(one)).toEqual(["two"]);
+  });
+
+  test("changes storage refuses stay, and join the latest copy once it works", async () => {
+    const [one, two] = [reload(), reload()];
+    const removed = newTodo("removed");
+    await one.insert(removed);
+    storageFails = true;
+    await one.insert(newTodo("offline"));
+    await one.delete(removed);
+    expect(texts(one)).toEqual(["offline"]);
+    storageFails = false;
+    await two.insert(newTodo("two"));
+    await one.insert(newTodo("later"));
+    expect(texts(reload())).toEqual(["later", "offline", "two"]);
+  });
+
+  test("forgetting moved rows keeps those changed or added since", async () => {
+    const [moved, edited] = [newTodo("moved"), newTodo("edited")];
+    await reload().apply([moved, edited], []);
+    const [one, two] = [reload(), reload()];
+    const read = one.getWithTombstones();
+    await two.update({ ...edited, text: "edited since" });
+    await two.insert(newTodo("added"));
+    one.forget(read);
+    expect(texts(reload())).toEqual(["added", "edited since"]);
   });
 });
 

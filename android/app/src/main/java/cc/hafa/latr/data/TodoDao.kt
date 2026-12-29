@@ -40,6 +40,14 @@ interface TodoDao {
     @Query("DELETE FROM todos")
     suspend fun deleteAll()
 
+    /** Deletes these rows by id. */
+    @Delete
+    suspend fun deleteRows(todos: List<Todo>)
+
+    /** Deletes the rows still exactly as in [moved], leaving ones added or changed since. */
+    @Transaction
+    suspend fun deleteUnchanged(moved: List<Todo>) = deleteRows(unchangedSince(moved, getAllSnapshot()))
+
     @Transaction
     suspend fun replaceAll(todos: List<Todo>) {
         deleteAll()

@@ -75,6 +75,11 @@ export class PwaState {
   applyUpdate = (): void => {
     const waiting = this.#waiting;
     if (!waiting) return;
+    // Another tab has let it take over already.
+    if (waiting.state !== "installed") {
+      location.reload();
+      return;
+    }
     navigator.serviceWorker.addEventListener("controllerchange", () =>
       location.reload(),
     );
