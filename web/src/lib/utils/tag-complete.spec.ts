@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { completeTag, countTags, suggestTags, typingTag } from "./tags";
+import {
+  completeTag,
+  suggestTags,
+  type TaggedText,
+  tagUses,
+  typingTag,
+} from "./tags";
 
 const fixtures = JSON.parse(
   readFileSync(
@@ -16,7 +22,7 @@ const fixtures = JSON.parse(
   }[];
   suggest: {
     name: string;
-    texts: string[];
+    todos: TaggedText[];
     own: string;
     prefix: string;
     limit?: number;
@@ -41,7 +47,7 @@ describe("shared tag completion fixtures (must match Android)", () => {
   }
   for (const c of fixtures.suggest) {
     test(`suggest: ${c.name}`, () => {
-      expect(suggestTags(countTags(c.texts), c.own, c.prefix, c.limit)).toEqual(
+      expect(suggestTags(tagUses(c.todos), c.own, c.prefix, c.limit)).toEqual(
         c.out,
       );
     });

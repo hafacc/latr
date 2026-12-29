@@ -23,9 +23,10 @@ class TagCompleteFixturesTest {
     @Test
     fun `suggest matches the shared fixture`() {
         for (case in cases("suggest")) {
-            val counts = Tags.count(case["texts"] as List<String>)
+            val todos = case["todos"] as List<Map<String, Any>>
+            val uses = Tags.uses(todos.map { it["text"] as String to (it["modifiedAt"] as Number).toLong() })
             val limit = (case["limit"] as Number?)?.toInt() ?: 5
-            val actual = Tags.suggest(counts, case["own"] as String, case["prefix"] as String, limit)
+            val actual = Tags.suggest(uses, case["own"] as String, case["prefix"] as String, limit)
             assertEquals("${case["name"]}", case["out"], actual)
         }
     }

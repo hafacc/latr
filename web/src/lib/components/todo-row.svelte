@@ -412,7 +412,7 @@ function closeSnooze() {
             }}
             enterKeyHint={app.startsTodoAbove(todo.id) ? "next" : "done"}
             tagSuggestions={(prefix) =>
-              suggestTags(app.tagCounts, todo.text, prefix)}
+              suggestTags(app.tagUses, todo.text, prefix)}
             onTagOffer={app.offerTags}
             multiline
             placeholder="New todo"

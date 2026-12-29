@@ -189,7 +189,7 @@ fun TodoRow(
     modifier: Modifier = Modifier,
     continues: Boolean = false,
     highlighted: Boolean = false,
-    tagCounts: () -> Map<String, Tags.Known> = { emptyMap() },
+    tagUses: () -> Map<String, Tags.Used> = { emptyMap() },
 ) {
     val done = todo.state == TodoState.DONE
     val right = todoSwipe(todoSwipeAction(SwipeSide.START, done, snoozed))
@@ -214,7 +214,7 @@ fun TodoRow(
         modifier = modifier,
         background = { state, (startMove, endMove) -> SwipeBackground(state, todoSwipeLook(startMove), todoSwipeLook(endMove)) },
     ) { swiping ->
-        TodoRowBody(todo, shouldRequestFocus, nowMillis, snoozed, actions, listOf(right, left), run, continues, highlighted, tagCounts, swiping)
+        TodoRowBody(todo, shouldRequestFocus, nowMillis, snoozed, actions, listOf(right, left), run, continues, highlighted, tagUses, swiping)
     }
 }
 
@@ -230,7 +230,7 @@ private fun TodoRowBody(
     onSwipe: (TodoSwipe) -> Unit,
     continues: Boolean,
     highlighted: Boolean,
-    tagCounts: () -> Map<String, Tags.Known>,
+    tagUses: () -> Map<String, Tags.Used>,
     swiping: Boolean,
 ) {
     val done = todo.state == TodoState.DONE
@@ -435,7 +435,7 @@ private fun TodoRowBody(
                 )
                 val selection = fieldValue.selection
                 val typedTag = if (selection.collapsed) Tags.typing(fieldValue.text, selection.start) else null
-                val suggestedTags = if (typedTag == null) emptyList() else Tags.suggest(tagCounts(), todo.text, typedTag.prefix)
+                val suggestedTags = if (typedTag == null) emptyList() else Tags.suggest(tagUses(), todo.text, typedTag.prefix)
                 val currentField by rememberUpdatedState(fieldValue)
                 val currentApplyEdit by rememberUpdatedState(applyEdit)
                 DisposableEffect(suggestedTags) {
