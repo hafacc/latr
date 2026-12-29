@@ -1,0 +1,18 @@
+{
+  "title": "Support",
+  "sections": [
+    {
+      "heading": "Email",
+      "body": "Questions, problems, or trouble with your account? Email [support@inbox.hafa.cc](mailto:support@inbox.hafa.cc). Latr shares its account with Inbox, so the same address covers both."
+    },
+    {
+      "heading": "Bugs and ideas",
+      "body": "Found a bug or want something changed? [Open an issue on GitHub](https://github.com/hafacc/latr/issues/new)."
+    },
+    {
+      "heading": "Source code",
+      "body": "Latr is open source. Its code is [on GitHub](https://github.com/hafacc/latr)."
+    }
+  ],
+  "closing": "Latr is provided as is, without warranty of any kind."
+}

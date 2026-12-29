@@ -1,12 +1,14 @@
 <script lang="ts">
 import { EditorView } from "@codemirror/view";
 import { onMount } from "svelte";
+import { resolve } from "$app/paths";
 import BottomDock from "../lib/components/bottom-dock.svelte";
 import ComposeRow from "../lib/components/compose-row.svelte";
 import { FILTER_META } from "../lib/components/filters";
 import ListHeader from "../lib/components/list-header.svelte";
 import ListSkeleton from "../lib/components/list-skeleton.svelte";
 import MobileAppBar from "../lib/components/mobile-app-bar.svelte";
+import PageHead from "../lib/components/page-head.svelte";
 import Sidebar from "../lib/components/sidebar.svelte";
 import TodoList from "../lib/components/todo-list.svelte";
 import UndoSnackbar from "../lib/components/undo-snackbar.svelte";
@@ -17,9 +19,13 @@ import {
   isCommandChord,
   isEditableTarget,
 } from "../lib/utils/keyboard";
+import { HOME_META, SITE_DESCRIPTION, SITE_JSON_LD } from "../lib/utils/site";
 import { matchesFilter, rankBySearch } from "../lib/utils/todo";
 
 const SIDEBAR_COLLAPSED_KEY = "latr:sidebar:v1";
+
+// The closing tag is split so it cannot end this block.
+const jsonLd = `<script type="application/ld+json">${JSON.stringify(SITE_JSON_LD)}</${"script"}>`;
 
 // ⌘/Ctrl+key clicks the focused (or hovered) row's data-action button.
 // Actions are tried in order, so S unsnoozes a snoozed row and snoozes any other.
@@ -178,9 +184,27 @@ function composeNew() {
 }
 </script>
 
-<svelte:head>
-  <title>Latr</title>
-</svelte:head>
+<PageHead meta={HOME_META} />
+<svelte:head> {@html jsonLd} </svelte:head>
+
+<!-- The prerendered page is the app's empty shell, so without JavaScript this says what the app is. -->
+<noscript>
+  <main class="fixed inset-0 z-50 overflow-auto bg-bg px-5 py-16">
+    <div class="mx-auto max-w-[560px] text-[15px] leading-relaxed">
+      <h1 class="text-2xl font-semibold text-text">Latr</h1>
+      <p class="mt-3 text-text-secondary">{SITE_DESCRIPTION}</p>
+      <p class="mt-3 text-text-secondary">Latr needs JavaScript.</p>
+      <p class="mt-3 flex gap-4">
+        <a href={resolve("/privacy")} class="text-accent hover:underline"
+          >Privacy</a
+        >
+        <a href={resolve("/support")} class="text-accent hover:underline"
+          >Support</a
+        >
+      </p>
+    </div>
+  </main>
+</noscript>
 
 <!-- Capture phase so the shortcuts run before descendant listeners and before the browser's default action. -->
 <svelte:window onkeydown={onKey} onkeydowncapture={onCaptureKey} />

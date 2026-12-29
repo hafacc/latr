@@ -1,7 +1,9 @@
 <!-- @component Account details, theme and sign-in/out; shared by the desktop popover and the phone sheet. -->
 <script lang="ts">
 import ChartColumn from "@lucide/svelte/icons/chart-column";
+import Code from "@lucide/svelte/icons/code";
 import Download from "@lucide/svelte/icons/download";
+import LifeBuoy from "@lucide/svelte/icons/life-buoy";
 import LogOut from "@lucide/svelte/icons/log-out";
 import MessageSquare from "@lucide/svelte/icons/message-square";
 import Shield from "@lucide/svelte/icons/shield";
@@ -12,7 +14,10 @@ import { preloadGoogleSignIn } from "../utils/google-identity";
 import {
   DELETE_ACCOUNT_WARNING,
   FEEDBACK_URL,
+  type InfoPage,
   PRIVACY,
+  SOURCE_URL,
+  SUPPORT,
 } from "../utils/info-pages";
 import { getPwaState } from "../utils/pwa.svelte";
 import Avatar from "./avatar.svelte";
@@ -40,7 +45,7 @@ let unsynced = $state(false);
 let showInstallSteps = $state(false);
 let admin = $state(false);
 let statsOpen = $state(false);
-let privacyOpen = $state(false);
+let infoOpen = $state<{ page: InfoPage; path: string } | null>(null);
 
 $effect(() => {
   if (!auth.user) preloadGoogleSignIn();
@@ -109,23 +114,37 @@ $effect(() => {
   <button
     type="button"
     onclick={() => {
-      privacyOpen = true;
+      infoOpen = { page: PRIVACY, path: "privacy/" };
     }}
     class={row}
   >
     <Shield class="w-4 h-4 text-text-secondary" />
     Privacy
   </button>
+  <button
+    type="button"
+    onclick={() => {
+      infoOpen = { page: SUPPORT, path: "support/" };
+    }}
+    class={row}
+  >
+    <LifeBuoy class="w-4 h-4 text-text-secondary" />
+    Support
+  </button>
   <a href={FEEDBACK_URL} target="_blank" rel="noopener" class={row}>
     <MessageSquare class="w-4 h-4 text-text-secondary" />
     Feedback
   </a>
-  {#if privacyOpen}
+  <a href={SOURCE_URL} target="_blank" rel="noopener" class={row}>
+    <Code class="w-4 h-4 text-text-secondary" />
+    Source code
+  </a>
+  {#if infoOpen}
     <InfoWindow
-      page={PRIVACY}
-      path="privacy/"
+      page={infoOpen.page}
+      path={infoOpen.path}
       onClose={() => {
-        privacyOpen = false;
+        infoOpen = null;
       }}
     />
   {/if}
