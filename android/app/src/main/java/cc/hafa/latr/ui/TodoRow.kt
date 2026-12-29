@@ -617,7 +617,7 @@ internal fun SnoozedMarker(text: String, modifier: Modifier = Modifier) {
             .background(colors.snoozeSoft, RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp),
     ) {
-        Icon(Icons.Outlined.Schedule, contentDescription = null, tint = colors.snooze, modifier = Modifier.size(14.dp))
+        Icon(Icons.Outlined.Schedule, contentDescription = null, tint = colors.onSnoozeSoft, modifier = Modifier.size(14.dp))
         Text(text, style = MaterialTheme.typography.labelMedium, color = colors.onSnoozeSoft)
     }
 }
