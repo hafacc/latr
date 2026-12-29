@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -123,6 +124,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -165,6 +167,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import cc.hafa.latr.data.Todo
 import cc.hafa.latr.data.TodoState
 import cc.hafa.latr.data.restored
+import cc.hafa.latr.notify.Notifier
+import cc.hafa.latr.notify.SnoozeAlarm
+import cc.hafa.latr.notify.staleReminders
+import cc.hafa.latr.notify.todoSnoozeEnd
 import cc.hafa.latr.ui.auth.AccountBottomSheet
 import cc.hafa.latr.ui.auth.AuthManager
 import cc.hafa.latr.ui.auth.AuthState
@@ -184,7 +190,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.ZoneId
 
 private const val DAY_MILLIS = 24L * 60 * 60 * 1000
 
@@ -263,6 +272,17 @@ private const val CORNER_RAMP_DP = 24
 
 // How long after a todo's edit starts it is kept in view even when off screen.
 private const val FOLLOW_MS = 1_500L
+
+// The lists a reminder's todo is looked for in, first match opened.
+private val OPEN_ORDER = listOf(StatusFilter.ACTIVE, StatusFilter.SNOOZED, StatusFilter.DONE, StatusFilter.ALL)
+
+// How long a reminder's tap waits for its todo to show up in the list.
+private const val OPEN_WAIT_MS = 5_000L
+
+// How long the todo a reminder opened stays lit, how strongly, and how fast the light fades.
+private const val HIGHLIGHT_MS = 1_500L
+private const val HIGHLIGHT_ALPHA = 0.16f
+private const val HIGHLIGHT_FADE_MS = 400
 
 // What keeps the todo being edited in view: its index (-1 until listed), the end of the list's
 // unobscured area, the row's height (null while off screen), and whether the list is scrolling.
@@ -578,6 +598,9 @@ fun TodoScreen(
     viewModel: TodoViewModel,
     modifier: Modifier = Modifier,
     authManager: AuthManager? = null,
+    // The todo a tapped reminder asks to show, and the call marking it shown.
+    openTodoId: String? = null,
+    onTodoOpened: (String) -> Unit = {},
 ) {
     val todos by viewModel.todos.collectAsState()
     val focusId by viewModel.focusId.collectAsState()
@@ -594,6 +617,21 @@ fun TodoScreen(
     var showSignInSheet by remember { mutableStateOf(false) }
     var showAccountSheet by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val askNotifications = rememberNotificationAsk()
+
+    // The alarm follows the snoozes as this phone sees them change; reminders for todos done or
+    // snoozed again since go.
+    val snoozeEnds = remember(todos) { todos?.mapNotNull(::todoSnoozeEnd)?.toSet() }
+    LaunchedEffect(snoozeEnds) {
+        if (snoozeEnds != null) SnoozeAlarm.checkSoon(context)
+    }
+    LaunchedEffect(todos) {
+        val live = todos ?: return@LaunchedEffect
+        val shown = Notifier.shownTags(context)
+        if (shown.isNotEmpty()) {
+            Notifier.cancelTags(context, staleReminders(shown, live, System.currentTimeMillis(), ZoneId.systemDefault()))
+        }
+    }
 
     TodoScreenContent(
         todos = todos,
@@ -624,6 +662,8 @@ fun TodoScreen(
         profilePhotoUrl = authState.photoUrl,
         onSignInClick = { showSignInSheet = true },
         onAccountClick = { showAccountSheet = true },
+        openTodoId = openTodoId,
+        onTodoOpened = onTodoOpened,
         modifier = modifier
     )
 
@@ -634,9 +674,11 @@ fun TodoScreen(
                 todoToSnooze = null
             },
             onSnoozeSelected = { isoDateTime, source, pickedKey, pickLogKey ->
-                todoToSnooze?.let { todo ->
+                val snoozed = todoToSnooze?.let { todo ->
                     viewModel.snoozeUndoable(todo, isoDateTime, source, pickedKey, pickLogKey)
                 } ?: false
+                if (snoozed) askNotifications()
+                snoozed
             },
             onRepeatSaved = { repeat ->
                 todoToSnooze?.let { todo -> viewModel.setRepeat(todo, repeat) }
@@ -752,6 +794,9 @@ fun TodoScreenContent(
     onSignInClick: () -> Unit = {},
     onAccountClick: () -> Unit = {},
     initialStatusFilter: StatusFilter = StatusFilter.ACTIVE,
+    // A todo to show: its list opens, scrolled to it, and it lights up for a moment.
+    openTodoId: String? = null,
+    onTodoOpened: (String) -> Unit = {},
 ) {
     var isRefreshing by remember { mutableStateOf(false) }
     // Nothing writes to a todo when its snooze lapses, so this has to advance itself.
@@ -878,6 +923,44 @@ fun TodoScreenContent(
                 }
                 .distinctUntilChanged()
                 .collect { place -> listState.reveal(place.index) }
+        }
+    }
+
+    // Wait for the todo to load (and sync, when it changed elsewhere), then open the first list
+    // holding it, scroll to it and light it up.
+    var highlightedId by remember { mutableStateOf<String?>(null) }
+    val currentTodos by rememberUpdatedState(todos)
+    val currentEntriesByFilter by rememberUpdatedState(entriesByFilter)
+    LaunchedEffect(openTodoId) {
+        val todoId = openTodoId ?: return@LaunchedEffect
+        val loaded = withTimeoutOrNull(OPEN_WAIT_MS.milliseconds) {
+            snapshotFlow { currentTodos }.first { list -> list?.any { it.id == todoId } == true }
+        }
+        if (loaded != null) {
+            focusManager.clearFocus()
+            onClearFocus()
+            searchQuery = ""
+            searchOpen = false
+            nowMillis = System.currentTimeMillis()
+            withFrameNanos { }
+            val filter = OPEN_ORDER.firstOrNull { filter ->
+                currentEntriesByFilter[filter].orEmpty().any { it is ListEntry.Row && it.todo.id == todoId }
+            }
+            if (filter != null) {
+                val page = TAB_ORDER.indexOf(filter)
+                pagerState.scrollToPage(page)
+                withFrameNanos { }
+                val index = currentEntriesByFilter[filter].orEmpty().indexOfFirst { it is ListEntry.Row && it.todo.id == todoId }
+                if (index >= 0) listStates[page].animateScrollToItem(index)
+                highlightedId = todoId
+            }
+        }
+        onTodoOpened(todoId)
+    }
+    LaunchedEffect(highlightedId) {
+        if (highlightedId != null) {
+            delay(HIGHLIGHT_MS.milliseconds)
+            highlightedId = null
         }
     }
 
@@ -1064,6 +1147,12 @@ fun TodoScreenContent(
                                     is ListEntry.Row -> {
                                         val todo = entry.todo
                                         val snoozed = todo.isSnoozed(nowMillis)
+                                        val highlight by animateFloatAsState(
+                                            if (todo.id == highlightedId) HIGHLIGHT_ALPHA else 0f,
+                                            animationSpec = tween(HIGHLIGHT_FADE_MS),
+                                            label = "highlight",
+                                        )
+                                        val highlightColor = MaterialTheme.colorScheme.primary
                                         TodoItem(
                                             todo = todo,
                                             shouldRequestFocus = todo.id == focusId,
@@ -1127,7 +1216,12 @@ fun TodoScreenContent(
                                                     tagSuggestions = null
                                                 }
                                             },
-                                            modifier = Modifier.animateItem()
+                                            modifier = Modifier
+                                                .animateItem()
+                                                .drawWithContent {
+                                                    drawContent()
+                                                    if (highlight > 0f) drawRect(highlightColor.copy(alpha = highlight))
+                                                }
                                         )
                                     }
                                 }

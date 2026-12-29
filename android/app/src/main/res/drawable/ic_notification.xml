@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="40"
+    android:viewportHeight="40">
+
+    <!-- The launcher's L, cropped to its own bounds for the status bar. -->
+    <group
+        android:translateX="-39.5"
+        android:translateY="-23">
+        <group
+            android:pivotX="54"
+            android:pivotY="54"
+            android:rotation="12">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:pathData="M50,28 L58,28 L58,54 L50,54 Z" />
+        </group>
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M54,50 L70,50 L70,58 L54,58 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M57.91,54.83 L58.94,50 L54,50 L54,58 L49.06,58 L50.09,53.17 Z" />
+    </group>
+</vector>
