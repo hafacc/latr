@@ -23,7 +23,6 @@ class RepeatingTodoTest {
     private class MemoryStore : TodoStore {
         val rows = linkedMapOf<String, Todo>()
         override fun observeAll(): Flow<List<Todo>> = MutableStateFlow(rows.values.toList())
-        override suspend fun snapshot(): List<Todo> = rows.values.filter { !it.deleted }
         override suspend fun insert(todo: Todo) { rows[todo.id] = todo }
         override suspend fun update(todo: Todo) { rows[todo.id] = todo }
         override suspend fun writeAll(todos: List<Todo>) { todos.forEach { rows[it.id] = it } }

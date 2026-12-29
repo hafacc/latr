@@ -3,6 +3,10 @@ import privacy from "../../../../content/privacy.json";
 /** Web address of the project's issue tracker, where feedback goes. */
 export const FEEDBACK_URL = "https://github.com/hafacc/latr/issues";
 
+/** What deleting the account deletes, said before it does; Android's account sheet says the same. */
+export const DELETE_ACCOUNT_WARNING =
+  "Latr and Inbox (inbox.hafa.cc) share one account. Deleting it deletes everything either app synced to it: your todos and snooze times, and Inbox's settings, snoozes, scheduled sends and @hafa.cc address. Your mail stays in Gmail.";
+
 /** A run of page text, linked to a site path when `href` is set. */
 export interface TextPart {
   text: string;

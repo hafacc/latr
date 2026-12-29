@@ -1,19 +1,14 @@
 package cc.hafa.latr.data
 
-import java.time.Instant
-import java.time.LocalDateTime
+import cc.hafa.latr.util.LocalDateTimeUtil
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 /** What marking a todo done writes: the done todo, and the next copy when it repeats. */
 data class Completion(val done: Todo, val spawned: Todo?)
 
-private val LOCAL_ISO: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
-
 /** [epochMillis] as a local `YYYY-MM-DDTHH:mm:ss`, the format of `snoozeUntil` and `occurrence`. */
-fun localIso(epochMillis: Long, zone: ZoneId): String =
-    LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMillis), zone).format(LOCAL_ISO)
+fun localIso(epochMillis: Long, zone: ZoneId): String = LocalDateTimeUtil.fromEpochMillis(epochMillis, zone)
 
 /** Mark done at [nowMillis]; a repeating todo that hasn't made its next copy yet makes it now, snoozed to the next occurrence. */
 fun Todo.completed(

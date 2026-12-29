@@ -1,25 +1,10 @@
 package cc.hafa.latr.data
 
-import cc.hafa.latr.util.LastCustom
-import cc.hafa.latr.util.SetStat
 import cc.hafa.latr.util.SnoozeStatsSnapshot
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SnoozeStatsWireTest {
-
-    @Test
-    fun `a partition round-trips through the wire form`() {
-        val snapshot = SnoozeStatsSnapshot(
-            sets = mapOf("D1@0900__Wd4@0900" to SetStat(1.5, 10L), "D0_h3" to SetStat(1.0, 20L)),
-            tod = mapOf("0900" to SetStat(2.0, 30L)),
-            lastCustom = LastCustom(100L, 40L),
-            picks = mapOf("1" to 3L, "none" to 1L),
-        )
-        assertEquals(snapshot, SnoozeStatsWire.fromWire(SnoozeStatsWire.toWire(snapshot)))
-    }
 
     @Test
     fun `shared counts kept as a device's own are added back to an account unchanged`() {
@@ -33,53 +18,9 @@ class SnoozeStatsWireTest {
     }
 
     @Test
-    fun `the wire form has exactly v, sets, tod, lastCustom and picks`() {
-        val wire = SnoozeStatsWire.toWire(SnoozeStatsSnapshot())
-        assertEquals(setOf("v", "sets", "tod", "lastCustom", "picks"), wire.keys)
-        assertFalse("deviceId" in wire)
-        assertNull(wire["lastCustom"])
-    }
-
-    @Test
-    fun `stale and malformed entries are dropped`() {
-        val raw = mapOf(
-            "v" to 2L,
-            "sets" to mapOf(
-                "D1_morning__Wd4_morning" to mapOf("c" to 1.0, "t" to 1L),
-                "D1@0900__D1_morning" to mapOf("c" to 1.0, "t" to 1L),
-                "D1@0900" to mapOf("c" to Double.NaN, "t" to 1L),
-                "D1@0905" to mapOf("c" to "1", "t" to 1L),
-                "Wd4@0900" to mapOf("c" to 2, "t" to 5),
-            ),
-            "tod" to mapOf(
-                "morning" to mapOf("c" to 1.0, "t" to 1L),
-                "0907" to mapOf("c" to 1.0, "t" to 1L),
-                "2400" to mapOf("c" to 1.0, "t" to 1L),
-                "2355" to mapOf("c" to 1.0, "t" to 1L),
-            ),
-            "patterns" to mapOf("D1_morning" to mapOf("bins" to mapOf("b180" to 1.0), "lb" to "b180", "t" to 1L)),
-            "lastCustom" to mapOf("target" to 5L),
-        )
-        assertEquals(
-            SnoozeStatsSnapshot(
-                sets = mapOf("Wd4@0900" to SetStat(2.0, 5L)),
-                tod = mapOf("2355" to SetStat(1.0, 1L)),
-                lastCustom = null,
-            ),
-            SnoozeStatsWire.fromWire(raw),
-        )
-    }
-
-    @Test
     fun `Firestore longs and whole doubles both read as pick counts`() {
         val raw = mapOf("picks" to mapOf("1" to 2L, "7" to 3.0, "2" to 2.5, "3" to Double.NaN, "none" to 0L, "m1" to 1L))
-        assertEquals(mapOf("1" to 2L, "7" to 3L), SnoozeStatsWire.fromWire(raw).picks)
-    }
-
-    @Test
-    fun `a missing partition reads as empty`() {
-        assertEquals(SnoozeStatsSnapshot(), SnoozeStatsWire.fromWire(null))
-        assertEquals(SnoozeStatsSnapshot(), SnoozeStatsWire.fromWire(mapOf("deviceId" to "abc")))
+        assertEquals(mapOf("1" to 2L, "7" to 3L), SnoozeStatsWire.sharedFromWire(raw).picks)
     }
 
     @Test
@@ -131,16 +72,5 @@ class SnoozeStatsWireTest {
         )
         assertEquals(setOf("D0@0900"), shared.sets.keys)
         assertEquals(setOf("0900"), shared.tod.keys)
-    }
-
-    @Test
-    fun `folding sums the blocks not yet folded`() {
-        val wire = SnoozeStatsWire.toWire(block().copy(picks = mapOf("1" to 2L)))
-        val one = SnoozeStatsWire.foldBlocks(mapOf("a" to wire), null, zone)
-        val fold = SnoozeStatsWire.foldBlocks(mapOf("a" to wire, "b" to wire, "c" to wire), mapOf("c" to true), zone)
-        assertEquals(listOf("a", "b"), fold.ids)
-        assertEquals(mapOf("1" to 4L), fold.picks)
-        assertEquals(block().lastCustom, fold.lastCustom)
-        for ((id, amount) in one.deltas.sets) assertEquals(2 * amount, fold.deltas.sets.getValue(id), amount * 1e-9)
     }
 }

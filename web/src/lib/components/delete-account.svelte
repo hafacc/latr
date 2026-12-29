@@ -3,6 +3,8 @@
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { getAppState } from "../utils/app-state.svelte";
 import { auth, firebaseConfigured } from "../utils/firebase";
+import { preloadGoogleSignIn } from "../utils/google-identity";
+import { DELETE_ACCOUNT_WARNING } from "../utils/info-pages";
 import GoogleMark from "./google-mark.svelte";
 
 type Stage = "idle" | "working" | "deleted" | "kept" | "failed";
@@ -20,6 +22,10 @@ $effect(() => {
   return onAuthStateChanged(auth(), (next) => {
     user = next;
   });
+});
+
+$effect(() => {
+  if (!user) preloadGoogleSignIn();
 });
 
 async function signIn(): Promise<void> {
@@ -69,8 +75,8 @@ async function remove(keep: boolean): Promise<void> {
       </button>
     </p>
     <p class="mt-4 mb-0">
-      This deletes your account and everything synced to it: your todos and your
-      learned snooze times. It happens right away and can't be undone.
+      {DELETE_ACCOUNT_WARNING}
+      It happens right away and can't be undone.
     </p>
     {#if stage === "failed"}
       <p class="mt-4 mb-0 text-danger">

@@ -2,8 +2,7 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 
 type SetDocCall = { path: string; data: Record<string, unknown> };
 const setDocCalls: SetDocCall[] = [];
-type UserData = Record<string, unknown> | undefined;
-let serverDoc: UserData;
+type StatsData = Record<string, unknown> | undefined;
 let onSnap: ((snap: unknown) => void) | null = null;
 
 // bun:test module mocks are process-wide, so keep every real export for other spec files.
@@ -21,17 +20,6 @@ mock.module("firebase/firestore", () => ({
   onSnapshot: (_ref: unknown, next: (snap: unknown) => void) => {
     onSnap = next;
     return () => {};
-  },
-  runTransaction: async (
-    _db: unknown,
-    body: (tx: unknown) => Promise<void>,
-  ) => {
-    await body({
-      get: async () => ({ data: () => serverDoc }),
-      set: (ref: { path: string }, data: Record<string, unknown>) => {
-        setDocCalls.push({ path: ref.path, data });
-      },
-    });
   },
 }));
 mock.module("./firebase", () => ({ ...realFirebase, db: () => ({}) }));
@@ -78,15 +66,13 @@ type Votes = {
   tod?: Record<string, Added>;
   lastCustom?: unknown;
   picks?: unknown;
-  folded?: Record<string, boolean>;
 };
 
 function votesOf(call: SetDocCall): Votes {
-  return call.data.snoozeVotes as Votes;
+  return call.data as Votes;
 }
 
-function emitDoc(data: UserData): void {
-  serverDoc = data;
+function emitDoc(data: StatsData): void {
   onSnap?.({ metadata: { fromCache: false }, data: () => data });
 }
 
@@ -104,18 +90,16 @@ function applied(): { sets: Record<string, number> } {
 beforeEach(() => {
   storage.clear();
   setDocCalls.length = 0;
-  serverDoc = undefined;
   onSnap = null;
 });
 
 describe("SnoozeStatsStore", () => {
-  test("signed in, a commit adds a vote scaled by its time and saves no block", () => {
+  test("signed in, a commit adds a vote scaled by its time to the account's counts", () => {
     const store = newStore();
     store.attachRemote("uid-a");
     store.commit(AT, TOMORROW_9, "custom");
     expect(setDocCalls).toHaveLength(1);
-    expect(setDocCalls[0].path).toBe("users/uid-a");
-    expect(setDocCalls[0].data.snoozeStats).toBeUndefined();
+    expect(setDocCalls[0].path).toBe("users/uid-a/meta/snoozeStats");
     const added = Object.values(votesOf(setDocCalls[0]).sets ?? {});
     expect(added).toHaveLength(1);
     expect(added[0].add).toBeCloseTo(
@@ -135,7 +119,7 @@ describe("SnoozeStatsStore", () => {
     const saved = 2 ** ((AT - VOTE_EPOCH) / (21 * 24 * HOUR));
     const store = newStore();
     store.attachRemote("uid-a");
-    emitDoc({ snoozeVotes: { sets: { [setId]: saved } } });
+    emitDoc({ sets: { [setId]: saved } });
     store.commit(AT, TOMORROW_9 + HOUR / 2, "custom");
     expect(votesOf(setDocCalls[0]).sets?.[setId].add).toBeCloseTo(
       -saved / 2,
@@ -182,7 +166,7 @@ describe("SnoozeStatsStore", () => {
     store.commit(AT, TOMORROW_9, "custom");
     const [local] = store.getPartitions();
     store.attachRemote("uid-a");
-    emitDoc({ snoozeVotes: { tod: { "0900": 3 } } });
+    emitDoc({ tod: { "0900": 3 } });
     expect(store.getPartitions()).toEqual([
       sharedFromWire({ tod: { "0900": 3 } }),
     ]);
@@ -197,33 +181,24 @@ describe("SnoozeStatsStore", () => {
     expect(newStore().getPartitions()[0].sets).toEqual({});
   });
 
-  test("per-device blocks are added to the shared counts once and removed", async () => {
-    const block = toWire(
-      commitPure(emptyPartition("d"), AT, TOMORROW_9, "custom").next,
-    );
+  test("the pick log counts only while switched on, and switching it off clears it", () => {
     const store = newStore();
     store.attachRemote("uid-a");
-    emitDoc({ snoozeStats: { one: block, two: block } });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(setDocCalls).toHaveLength(1);
-    const votes = votesOf(setDocCalls[0]);
-    expect(votes.folded).toEqual({ one: true, two: true });
-    expect(setDocCalls[0].data.snoozeStats).toBe("DELETE");
-    const [added] = Object.values(votes.sets ?? {});
-    expect(added.add).toBeCloseTo(
-      2 * 2 ** ((AT - VOTE_EPOCH) / (21 * 24 * HOUR)),
-      6,
-    );
-    expect(votes.picks).toBeUndefined();
-
-    emitDoc({
-      snoozeStats: { one: block },
-      snoozeVotes: { folded: { one: true, two: true } },
+    store.commit(AT, TOMORROW_9, "custom", null, "1");
+    expect(votesOf(setDocCalls[0]).picks).toBeUndefined();
+    emitDoc({ pickLog: true });
+    expect(store.getPickLog()).toBe(true);
+    store.commit(AT, FRIDAY_9, "custom", null, "2");
+    expect(votesOf(setDocCalls[1]).picks).toEqual({ "2": { add: 1 } });
+    expect(setDocCalls[2]).toEqual({
+      path: "snoozePickLog/global",
+      data: { "2": { add: 1 }, key: "2" },
     });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(setDocCalls).toHaveLength(1);
+    store.setPickLog(false);
+    expect(setDocCalls[3]).toEqual({
+      path: "users/uid-a/meta/snoozeStats",
+      data: { pickLog: false, picks: "DELETE" },
+    });
   });
 
   test("two tabs sharing storage keep each other's signed-out commits", () => {

@@ -7,7 +7,7 @@ if (!email) {
   process.exit(1);
 }
 
-initializeApp({ credential: applicationDefault(), projectId: "hafaio-latr" });
+initializeApp({ credential: applicationDefault(), projectId: "hafa-inbox" });
 const auth = getAuth();
 const user = await auth.getUserByEmail(email);
 await auth.setCustomUserClaims(user.uid, {

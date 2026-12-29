@@ -47,6 +47,14 @@ class TodoMapTest {
     }
 
     @Test
+    fun `toMap writes local times with seconds, as inbox's rules require`() {
+        val map = Todo(snoozeUntil = "2026-04-24T09:00", occurrence = "2026-04-24T09:00:05.250").toMap()
+        assertEquals("2026-04-24T09:00:00", map["snoozeUntil"])
+        assertEquals("2026-04-24T09:00:05", map["occurrence"])
+        assertNull(Todo().toMap()["snoozeUntil"])
+    }
+
+    @Test
     fun `fromMap reads a well-formed document`() {
         val ts = Timestamp(Date(333L))
         val data = mapOf<String, Any?>(
@@ -165,5 +173,19 @@ class TodoMapTest {
         assertNull(empty.repeat)
         assertEquals(false, empty.repeatSpawned)
         assertNull(empty.occurrence)
+    }
+
+    @Test
+    fun `a todo on an email is left out`() {
+        val emailTodo = mapOf<String, Any?>("threadId" to "thread1", "text" to "reply", "deleted" to false)
+        assertNull(Todo.fromStored("thread1", emailTodo))
+        assertEquals(true, Todo.isEmailTodo(emailTodo))
+    }
+
+    @Test
+    fun `a todo without a threadId is read`() {
+        val latrTodo = mapOf<String, Any?>("text" to "milk", "state" to "ACTIVE", "threadId" to null)
+        assertEquals("milk", Todo.fromStored("latr-1", latrTodo)?.text)
+        assertEquals(false, Todo.isEmailTodo(latrTodo))
     }
 }

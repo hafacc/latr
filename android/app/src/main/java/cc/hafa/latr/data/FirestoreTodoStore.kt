@@ -40,8 +40,8 @@ class FirestoreTodoStore(
                 if (err != null) close(err)
                 else if (snap != null) {
                     trySend(
-                        snap.documents.map { doc ->
-                            Todo.fromMap(doc.id, doc.data ?: emptyMap())
+                        snap.documents.mapNotNull { doc ->
+                            Todo.fromStored(doc.id, doc.data ?: emptyMap())
                         }
                     )
                 }
@@ -59,10 +59,11 @@ class FirestoreTodoStore(
         }
     }
 
-    override suspend fun snapshot(): List<Todo> {
-        val snap = liveOnly.get().await()
-        return snap.documents.map { doc ->
-            Todo.fromMap(doc.id, doc.data ?: emptyMap())
+    /** Every todo of the account, deleted ones too. */
+    suspend fun snapshotWithTombstones(): List<Todo> {
+        val snap = collection.get().await()
+        return snap.documents.mapNotNull { doc ->
+            Todo.fromStored(doc.id, doc.data ?: emptyMap())
         }
     }
 
@@ -122,7 +123,8 @@ class FirestoreTodoStore(
         val snap = collection.whereEqualTo("text", "").get().await()
         // A tombstone keeps its text, so an empty one would be reaped here too.
         val toDelete = snap.documents.filter {
-            it.id != exceptId && it.getBoolean("deleted") != true
+            it.id != exceptId && it.getBoolean("deleted") != true &&
+                !Todo.isEmailTodo(it.data ?: emptyMap())
         }
         if (toDelete.isEmpty()) return
         val batch = firestore.batch()
@@ -130,15 +132,6 @@ class FirestoreTodoStore(
         batch.commit().addOnFailureListener {
             Log.w(TAG, "deleteEmptyTodosExcept failed", it)
         }
-    }
-
-    /** Wipe every doc in this user's todos collection. Used by delete-account. */
-    suspend fun deleteAll() {
-        val snap = collection.get().await()
-        if (snap.isEmpty) return
-        val batch = firestore.batch()
-        for (doc in snap.documents) batch.delete(doc.reference)
-        batch.commit().await()
     }
 
     companion object {

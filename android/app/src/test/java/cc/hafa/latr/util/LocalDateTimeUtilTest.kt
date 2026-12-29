@@ -22,7 +22,14 @@ class LocalDateTimeUtilTest {
     fun `fromEpochMillis emits the expected ISO-local string`() {
         val epoch = LocalDateTime.of(2026, 4, 24, 9, 0, 0)
             .atZone(utc).toInstant().toEpochMilli()
-        assertEquals("2026-04-24T09:00", LocalDateTimeUtil.fromEpochMillis(epoch, utc))
+        assertEquals("2026-04-24T09:00:00", LocalDateTimeUtil.fromEpochMillis(epoch, utc))
+    }
+
+    @Test
+    fun `withSeconds writes zero seconds and drops fractions, keeping the wall time`() {
+        assertEquals("2026-04-24T09:00:00", LocalDateTimeUtil.withSeconds("2026-04-24T09:00"))
+        assertEquals("2026-04-24T09:30:15", LocalDateTimeUtil.withSeconds("2026-04-24T09:30:15.123"))
+        assertEquals("2026-04-24T09:30:15", LocalDateTimeUtil.withSeconds("2026-04-24T09:30:15"))
     }
 
     @Test

@@ -226,15 +226,13 @@ class TodoViewModel(
     /** [keep] leaves the account's todos and learned snooze counts on this device. */
     fun deleteAccount(keep: Boolean, onResult: (Result<Unit>) -> Unit = {}) {
         viewModelScope.launch {
-            val uid = snoozeStatsStore.currentUidOrNull()
             // Counts add up, so they are only kept once the account is gone; a failed delete must not leave a second copy.
-            val counts = if (keep) snoozeStatsStore.sharedCounts() else null
             val result = storeHolder.deleteAccount(
                 keep = keep,
-                extraRemoteWipe = { if (uid != null) snoozeStatsStore.deleteRemote(uid) },
+                counts = snoozeStatsStore.sharedCounts(),
+                keepCounts = { snoozeStatsStore.keepCounts(it) },
                 beforeTerminate = { snoozeStatsStore.detach() },
             )
-            if (counts != null && result.isSuccess) snoozeStatsStore.keepCounts(counts)
             onResult(result)
         }
     }

@@ -2,7 +2,7 @@ import {
   type CollectionReference,
   collection,
   doc,
-  getDocs,
+  getDocsFromServer,
   onSnapshot,
   query,
   serverTimestamp,
@@ -15,10 +15,10 @@ import { db } from "./firebase";
 import { readPosition } from "./position";
 import { readRepeat } from "./repeat";
 import {
-  fromFirestore,
   readOccurrence,
   readState,
   type Todo,
+  todosFromDocs,
   toFirestoreFields,
 } from "./todo";
 
@@ -288,11 +288,9 @@ export class FirestoreTodoStore extends BaseTodoStore {
     if (!this.unsubscribe) this.attach();
   }
 
-  async snapshot(): Promise<Todo[]> {
-    const snap = await getDocs(query(this.col, LIVE_ONLY));
-    return snap.docs.map((d) =>
-      fromFirestore(d.id, d.data() as Record<string, unknown>),
-    );
+  /** Every todo of the account and its tombstones, read from the server; fails when it can't be reached. */
+  async readAccount(): Promise<Todo[]> {
+    return todosFromDocs((await getDocsFromServer(this.col)).docs);
   }
 
   async insert(todo: Todo): Promise<void> {
@@ -380,15 +378,6 @@ export class FirestoreTodoStore extends BaseTodoStore {
     await batch.commit();
   }
 
-  /** Wipe every doc in this user's todos collection. Used by delete-account. */
-  async deleteAll(): Promise<void> {
-    const snap = await getDocs(this.col);
-    if (snap.empty) return;
-    const batch = writeBatch(db());
-    for (const d of snap.docs) batch.delete(d.ref);
-    await batch.commit();
-  }
-
   dispose(): void {
     if (this.retryTimer !== null) {
       clearTimeout(this.retryTimer);
@@ -413,9 +402,7 @@ export class FirestoreTodoStore extends BaseTodoStore {
       (snap) => {
         // A server-confirmed emission means the listener is healthy again.
         if (!snap.metadata.fromCache) this.retryAttempt = 0;
-        this.todos = snap.docs.map((d) =>
-          fromFirestore(d.id, d.data() as Record<string, unknown>),
-        );
+        this.todos = todosFromDocs(snap.docs);
         this.fromCache = snap.metadata.fromCache;
         this.emit();
       },
