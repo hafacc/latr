@@ -9,7 +9,7 @@ class SnoozeStatsWireTest {
     @Test
     fun `shared counts kept as a device's own are added back to an account unchanged`() {
         val votes = mapOf(
-            "sets" to mapOf("D0@0900" to 5000.25, "Dom1@0900" to 3.5),
+            SnoozeStatsWire.SHARED_SETS_FIELD to mapOf("D0@0900" to 5000.25, "Dom1@0900" to 3.5),
             "tod" to mapOf("0900" to 12.75),
         )
         val kept = SnoozeStatsWire.sharedFromWire(votes)
@@ -47,7 +47,7 @@ class SnoozeStatsWireTest {
     fun `counts saved scaled rank the same as the block they came from`() {
         val block = block()
         val deltas = SnoozeStatsWire.voteDeltas(SnoozeStatsSnapshot(), block)
-        val shared = SnoozeStatsWire.sharedFromWire(mapOf("sets" to deltas.sets, "tod" to deltas.tod))
+        val shared = SnoozeStatsWire.sharedFromWire(mapOf(SnoozeStatsWire.SHARED_SETS_FIELD to deltas.sets, "tod" to deltas.tod))
         val now = at + 30 * day
         fun rows(stats: SnoozeStatsSnapshot) =
             cc.hafa.latr.util.SnoozeSuggestions.rankDeep(listOf(stats), java.time.Instant.ofEpochMilli(now), zone).map { Triple(it.key, it.epochMillis, "%.9f".format(it.score)) }
@@ -59,14 +59,20 @@ class SnoozeStatsWireTest {
     fun `a vote adds two to the power of half-lives since the epoch`() {
         val one = cc.hafa.latr.util.SnoozeSuggestions.commit(SnoozeStatsSnapshot(), at, at + day, zone, "custom").next
         val added = SnoozeStatsWire.voteDeltas(SnoozeStatsSnapshot(), one).sets.values.single()
-        assertEquals(Math.pow(2.0, (at - SnoozeStatsWire.VOTE_EPOCH) / (21.0 * day)), added, 1e-6)
+        // A snooze to the same time tomorrow points one day ahead, so its half-life is 23 days.
+        assertEquals(Math.pow(2.0, (at - SnoozeStatsWire.VOTE_EPOCH) / (23.0 * day)), added, 1e-6)
+    }
+
+    @Test
+    fun `set counts under sets are not read`() {
+        assertEquals(emptyMap<String, cc.hafa.latr.util.SetStat>(), SnoozeStatsWire.sharedFromWire(mapOf("sets" to mapOf("D0@0900" to 2.0))).sets)
     }
 
     @Test
     fun `shared counts at or below zero and malformed ids are dropped`() {
         val shared = SnoozeStatsWire.sharedFromWire(
             mapOf(
-                "sets" to mapOf("D0@0900" to 2.0, "D0@1000" to 0.0, "D0@1100" to -1.0, "bogus" to 3.0),
+                SnoozeStatsWire.SHARED_SETS_FIELD to mapOf("D0@0900" to 2.0, "D0@1000" to 0.0, "D0@1100" to -1.0, "bogus" to 3.0),
                 "tod" to mapOf("0900" to 1L, "0901" to 1L),
             ),
         )

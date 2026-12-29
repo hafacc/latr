@@ -1,5 +1,8 @@
 package cc.hafa.latr.testing
 
+import cc.hafa.latr.util.LastCustom
+import cc.hafa.latr.util.SetStat
+import cc.hafa.latr.util.SnoozeStatsSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,11 +28,20 @@ object Fixtures {
     @Suppress("UNCHECKED_CAST")
     fun cases(section: String): List<Map<String, Any?>> = snooze[section] as List<Map<String, Any?>>
 
-    /** Numbers compared by value, so a JSON `2` equals a Kotlin `2.0`. */
-    fun numbersAsDouble(value: Any?): Any? = when (value) {
-        is Number -> value.toDouble()
-        is Map<*, *> -> value.entries.associate { (k, v) -> k to numbersAsDouble(v) }
-        is List<*> -> value.map { numbersAsDouble(it) }
-        else -> value
+    /** A fixture's snooze partition: its sets, tod and lastCustom as saved, missing ones empty. */
+    fun partition(raw: Any?): SnoozeStatsSnapshot {
+        val fields = raw as Map<*, *>
+        val custom = fields["lastCustom"] as Map<*, *>?
+        return SnoozeStatsSnapshot(
+            sets = counters(fields["sets"]),
+            tod = counters(fields["tod"]),
+            lastCustom = custom?.let { LastCustom((it["target"] as Number).toLong(), (it["at"] as Number).toLong()) },
+        )
     }
+
+    private fun counters(raw: Any?): Map<String, SetStat> =
+        (raw as Map<*, *>? ?: emptyMap<String, Any?>()).entries.associate { (id, value) ->
+            val entry = value as Map<*, *>
+            id as String to SetStat((entry["c"] as Number).toDouble(), (entry["t"] as Number).toLong())
+        }
 }

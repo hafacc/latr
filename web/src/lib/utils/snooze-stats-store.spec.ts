@@ -25,7 +25,7 @@ mock.module("firebase/firestore", () => ({
 mock.module("./firebase", () => ({ ...realFirebase, db: () => ({}) }));
 
 const { SnoozeStatsStore } = await import("./snooze-stats-store");
-const { toWire, sharedFromWire, VOTE_EPOCH } = await import(
+const { SHARED_SETS_FIELD, toWire, sharedFromWire, VOTE_EPOCH } = await import(
   "./snooze-stats-wire"
 );
 const { emptyPartition, commit: commitPure } = await import("./snooze-suggest");
@@ -62,7 +62,7 @@ function newStore(): InstanceType<typeof SnoozeStatsStore> {
 
 type Added = { add: number };
 type Votes = {
-  sets?: Record<string, Added>;
+  [SHARED_SETS_FIELD]?: Record<string, Added>;
   tod?: Record<string, Added>;
   lastCustom?: unknown;
   picks?: unknown;
@@ -80,7 +80,9 @@ function emitDoc(data: StatsData): void {
 function applied(): { sets: Record<string, number> } {
   const sets: Record<string, number> = {};
   for (const call of setDocCalls) {
-    for (const [id, { add }] of Object.entries(votesOf(call)?.sets ?? {})) {
+    for (const [id, { add }] of Object.entries(
+      votesOf(call)?.[SHARED_SETS_FIELD] ?? {},
+    )) {
       sets[id] = (sets[id] ?? 0) + add;
     }
   }
@@ -100,7 +102,9 @@ describe("SnoozeStatsStore", () => {
     store.commit(AT, TOMORROW_9, "custom");
     expect(setDocCalls).toHaveLength(1);
     expect(setDocCalls[0].path).toBe("users/uid-a/meta/snoozeStats");
-    const added = Object.values(votesOf(setDocCalls[0]).sets ?? {});
+    const added = Object.values(
+      votesOf(setDocCalls[0])[SHARED_SETS_FIELD] ?? {},
+    );
     expect(added).toHaveLength(1);
     expect(added[0].add).toBeCloseTo(
       2 ** ((AT - VOTE_EPOCH) / (21 * 24 * HOUR)),
@@ -119,9 +123,9 @@ describe("SnoozeStatsStore", () => {
     const saved = 2 ** ((AT - VOTE_EPOCH) / (21 * 24 * HOUR));
     const store = newStore();
     store.attachRemote("uid-a");
-    emitDoc({ sets: { [setId]: saved } });
+    emitDoc({ [SHARED_SETS_FIELD]: { [setId]: saved } });
     store.commit(AT, TOMORROW_9 + HOUR / 2, "custom");
-    expect(votesOf(setDocCalls[0]).sets?.[setId].add).toBeCloseTo(
+    expect(votesOf(setDocCalls[0])[SHARED_SETS_FIELD]?.[setId].add).toBeCloseTo(
       -saved / 2,
       6,
     );
@@ -153,9 +157,9 @@ describe("SnoozeStatsStore", () => {
     const [before] = store.getPartitions();
     expect(Object.keys(before.sets)).toHaveLength(1);
     await store.pushToRemote("uid-a");
-    expect(Object.keys(votesOf(setDocCalls[0]).sets ?? {})).toEqual(
-      Object.keys(before.sets),
-    );
+    expect(
+      Object.keys(votesOf(setDocCalls[0])[SHARED_SETS_FIELD] ?? {}),
+    ).toEqual(Object.keys(before.sets));
     expect(store.getPartitions()[0].sets).toEqual({});
     await store.pushToRemote("uid-a");
     expect(setDocCalls).toHaveLength(1);

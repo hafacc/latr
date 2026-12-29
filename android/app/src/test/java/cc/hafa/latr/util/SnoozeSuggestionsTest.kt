@@ -76,7 +76,7 @@ class SnoozeSuggestionsTest {
     fun `a commit made 00-05 gets offset keys that agree with its timed keys about the day`() {
         val at = LocalDateTime.of(2024, 1, 8, 1, 0)
         assertEquals(DayOfWeek.MONDAY, at.dayOfWeek)
-        assertEquals(setOf("D0@0100", "Wd1@0100", "D1_h0", "Wd1_h0"), keys(at, at.plusDays(1)))
+        assertEquals(setOf("D0@0100", "Wd1@0100", "Dom8@0100", "D1_h0", "Wd1_h0"), keys(at, at.plusDays(1)))
     }
 
     @Test
@@ -92,15 +92,27 @@ class SnoozeSuggestionsTest {
     @Test
     fun `a daytime commit gets no offset keys when the gap rounds negative`() {
         assertEquals(
-            setOf("D0@0800", "Wd2@0800"),
+            setOf("D0@0800", "Wd2@0800", "Dom2@0800"),
             keys(LocalDateTime.of(2024, 1, 1, 10, 0), LocalDateTime.of(2024, 1, 2, 8, 0)),
         )
     }
 
     @Test
+    fun `a set's half-life is 21 days plus 2 per day ahead, at most 90`() {
+        assertEquals(21L, SnoozeSuggestions.setHalfLifeDays("D0_h3"))
+        assertEquals(23L, SnoozeSuggestions.setHalfLifeDays("D1@0900__Wd5@0900"))
+        assertEquals(23L, SnoozeSuggestions.setHalfLifeDays("D0@2335__D1_h0__Dom1@2335__Wd4@2335__Wd4_h0"))
+        assertEquals(35L, SnoozeSuggestions.setHalfLifeDays("D7@0900__W1@0900__Wn3@0900"))
+        assertEquals(89L, SnoozeSuggestions.setHalfLifeDays("D34@0900__Dom10@0900"))
+        assertEquals(90L, SnoozeSuggestions.setHalfLifeDays("D35@0900__Mo1@0900"))
+        assertEquals(90L, SnoozeSuggestions.setHalfLifeDays("D80@0900__Mo3@0900"))
+    }
+
+    @Test
     fun `decay then credit produces the expected set count one half-life later`() {
+        // A later-today snooze learns only D0 keys, whose half-life is 21 days.
         val at1 = LocalDateTime.of(2024, 1, 1, 10, 0)
-        val target1 = LocalDateTime.of(2024, 1, 2, 8, 0)
+        val target1 = LocalDateTime.of(2024, 1, 1, 18, 0)
         val r1 = commitOnce(SnoozeStatsSnapshot(), at1, target1)
         val id = requireNotNull(r1.touchedSetId)
         assertEquals(1.0, r1.next.sets.getValue(id).c, 1e-9)
@@ -179,7 +191,8 @@ class SnoozeSuggestionsTest {
             stats = commitOnce(stats, day, day.plusDays(1).withHour(8).withMinute(0)).next
             day = day.plusDays(1)
         }
-        assertTrue(SnoozeSuggestions.rank(listOf(stats), instant(day.plusDays(400)), zone).isEmpty())
+        // Each snooze names the next 08:00, zero days ahead, so its set fades with a 21-day half-life.
+        assertTrue(SnoozeSuggestions.rank(listOf(stats), instant(day.plusDays(600)), zone).isEmpty())
     }
 
     @Test
@@ -299,14 +312,14 @@ class SnoozeSuggestionsTest {
     fun `this and next weekday labels`() {
         assertEquals("Tomorrow morning, 09:00", label("Wd4@0900", LocalDateTime.of(2026, 9, 24, 9, 0), LocalDateTime.of(2026, 9, 23, 10, 0)))
         assertEquals("This Friday morning, 09:00", label("Wd5@0900", LocalDateTime.of(2026, 9, 25, 9, 0), LocalDateTime.of(2026, 9, 23, 10, 0)))
-        assertEquals("Next Thursday morning, 09:00", label("Wd4@0900", LocalDateTime.of(2026, 10, 1, 9, 0), LocalDateTime.of(2026, 9, 24, 7, 0)))
+        assertEquals("This Thursday morning, 09:00", label("Wd4@0900", LocalDateTime.of(2026, 10, 1, 9, 0), LocalDateTime.of(2026, 9, 24, 7, 0)))
     }
 
     @Test
     fun `weekday-after-next labels`() {
         val monday = LocalDateTime.of(2026, 9, 21, 10, 0)
         assertEquals("Next Wednesday morning, 09:00", label("Wn3@0900", LocalDateTime.of(2026, 9, 30, 9, 0), monday))
-        assertEquals("Monday in 2 weeks, 09:00", label("Wn1@0900", LocalDateTime.of(2026, 10, 5, 9, 0), monday))
+        assertEquals("Next Monday morning, 09:00", label("Wn1@0900", LocalDateTime.of(2026, 10, 5, 9, 0), monday))
     }
 
     @Test
@@ -364,7 +377,8 @@ class SnoozeSuggestionsTest {
         assertEquals(RowIcon.TODAY_DAY, icon("D0@1500", LocalDateTime.of(2026, 9, 21, 15, 0)))
         assertEquals(RowIcon.TOMORROW, icon("D1@0900", LocalDateTime.of(2026, 9, 22, 9, 0)))
         assertEquals(RowIcon.WEEKDAY, icon("D3@0900", LocalDateTime.of(2026, 9, 24, 9, 0)))
-        assertEquals(RowIcon.DAYS, icon("W2@0900", LocalDateTime.of(2026, 10, 5, 9, 0)))
+        assertEquals(RowIcon.WEEKDAY, icon("W2@0900", LocalDateTime.of(2026, 10, 5, 9, 0)))
+        assertEquals(RowIcon.DAYS, icon("D15@0900", LocalDateTime.of(2026, 10, 6, 9, 0)))
         assertEquals(RowIcon.WEEKDAY, icon("Wd5@0900", LocalDateTime.of(2026, 9, 25, 9, 0)))
         assertEquals(RowIcon.MONTHLY, icon("Dom1@0900", LocalDateTime.of(2026, 10, 1, 9, 0)))
         assertEquals(RowIcon.OFFSET, icon("D0_h3", LocalDateTime.of(2026, 9, 21, 15, 0)))
@@ -378,7 +392,8 @@ class SnoozeSuggestionsTest {
         assertEquals("Last · Tomorrow morning", text(LocalDateTime.of(2024, 3, 5, 8, 0)))
         assertEquals("Last · This Friday afternoon", text(LocalDateTime.of(2024, 3, 8, 14, 0)))
         assertEquals("Last · Next Tuesday morning", text(LocalDateTime.of(2024, 3, 12, 8, 0)))
-        assertEquals("Last · Monday in 2 weeks", text(LocalDateTime.of(2024, 3, 18, 8, 0)))
+        assertEquals("Last · This Monday morning", text(LocalDateTime.of(2024, 3, 11, 8, 0)))
+        assertEquals("Last · Next Monday morning", text(LocalDateTime.of(2024, 3, 18, 8, 0)))
         assertEquals("Last · Mar 20", text(LocalDateTime.of(2024, 3, 20, 14, 0)))
         assertEquals("21:05", SnoozeSuggestions.formatClock(epoch(LocalDateTime.of(2026, 9, 24, 21, 5)), zone))
     }
@@ -508,9 +523,9 @@ class SnoozeSuggestionsTest {
         val text = when {
             days <= 0 -> if (region == "night") "Tonight" else "This $region"
             days == 1L && !Regex("^(Wd|Wn)").containsMatchIn(key) -> "Tomorrow $region"
-            days <= 6 -> "This $weekday $region"
-            days <= 13 -> "Next $weekday $region"
-            else -> "$weekday in 2 weeks"
+            days <= 7 -> "This $weekday $region"
+            days <= 14 -> "Next $weekday $region"
+            else -> error("no key here lands $days days out")
         }
         return "$text, %02d:%02d".format(target.hour, target.minute)
     }

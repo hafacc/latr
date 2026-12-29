@@ -7,7 +7,6 @@ import {
   setHalfLifeDays,
   splitSetId,
   TOD_HALF_LIFE_DAYS,
-  upgradeLegacySets,
 } from "./snooze-suggest";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -15,13 +14,16 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // A user's shared counts are saved scaled up by how late each vote was cast, doubling every half-life from this instant, so a vote is a plain addition and no time is saved. Doubles overflow about 59 years on.
 export const VOTE_EPOCH = Date.UTC(2026, 0, 1);
 
+// The field of the shared counts doc holding set counts, as inbox's apps read and write it.
+export const SHARED_SETS_FIELD = "setCounts";
+
 // Amounts to add to the shared counts, in their scaled units.
 export type VoteDeltas = {
   sets: Record<string, number>;
   tod: Record<string, number>;
 };
 
-// Counts without it were saved before clock keys counted from their first hit, and are upgraded on read.
+// Older builds read counts without it as saved before clock keys counted from their first hit, and convert them.
 const PARTITION_VERSION = 2;
 
 // The localStorage shape of the counts kept on this device while signed out.
@@ -92,13 +94,11 @@ export function toWire(partition: DevicePartition): WirePartition {
 /** Parses counts read from localStorage, dropping anything malformed or from an older key shape. */
 export function fromWire(deviceId: string, raw: unknown): DevicePartition {
   const record = isRecord(raw) ? raw : {};
-  const sets = normalizeCounters(record.sets, (id) =>
-    splitSetId(id).every((key) => KEY_RE.test(key)),
-  );
-  const current = typeof record.v === "number" && record.v >= PARTITION_VERSION;
   return {
     deviceId,
-    sets: current ? sets : upgradeLegacySets(sets),
+    sets: normalizeCounters(record.sets, (id) =>
+      splitSetId(id).every((key) => KEY_RE.test(key)),
+    ),
     tod: normalizeCounters(record.tod, (slot) => SLOT_RE.test(slot)),
     lastCustom: normalizeLastCustom(record.lastCustom),
     picks: normalizePicks(record.picks),
@@ -129,7 +129,7 @@ export function sharedFromWire(raw: unknown): DevicePartition {
   const record = isRecord(raw) ? raw : {};
   return {
     deviceId: "shared",
-    sets: sharedCounters(record.sets, (id) =>
+    sets: sharedCounters(record[SHARED_SETS_FIELD], (id) =>
       splitSetId(id).every((key) => KEY_RE.test(key)),
     ),
     tod: sharedCounters(record.tod, (slot) => SLOT_RE.test(slot)),

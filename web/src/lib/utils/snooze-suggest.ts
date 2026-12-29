@@ -6,6 +6,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 export const TOD_HALF_LIFE_DAYS = 21;
+// A set's half-life grows with how far ahead it points (see keysHalfLifeDays); a simulation of snooze habits picked these.
+const SET_HALF_LIFE_BASE_DAYS = 21;
+const SET_HALF_LIFE_PER_DAY = 2;
+const SET_HALF_LIFE_MAX_DAYS = 90;
 const SLOT_MINUTES = 5;
 const QUICK_TIMES_MAX = 4;
 const SCORE_EPS = 1e-9;
@@ -18,7 +22,7 @@ export const SHOWN_ROWS = 5;
 export const DEEP_ROWS = 20;
 
 export const KEY_RE =
-  /^(D(0|[1-9]\d*)|W[1-4]|Wd[1-7]|Wn[1-7]|Dom1|Dom15|DomL|Mo[1-3])(@([01]\d|2[0-3])[0-5][05]|_h([0-9]|1[0-2]))$/;
+  /^(D(0|[1-9]\d*)|W[1-4]|Wd[1-7]|Wn[1-7]|Dom([1-9]|[12]\d|3[01])|DomL[1-3]?|Mo[1-3])(@([01]\d|2[0-3])[0-5][05]|_h([0-9]|1[0-2]))$/;
 export const SLOT_RE = /^([01]\d|2[0-3])[0-5][05]$/;
 export const PICK_RE = /^([1-9]|1\d|20|none)$/;
 
@@ -105,28 +109,42 @@ function slotClockMinutes(slot: string): number {
   );
 }
 
-/** The next occurrence of `day`-of-month strictly after `a` (an occurrence on `a` itself doesn't count). */
+/** The first date strictly after `a` that `dayIn` picks in its month; a month where it gives no day is skipped. */
+function nextMonthDay(
+  a: Date,
+  dayIn: (year: number, month: number) => number | null,
+): Date {
+  for (let k = 0; ; k++) {
+    const month = new Date(a.getFullYear(), a.getMonth() + k, 1);
+    const day = dayIn(month.getFullYear(), month.getMonth());
+    if (day === null) continue;
+    const candidate = new Date(month.getFullYear(), month.getMonth(), day);
+    if (dateOnly(candidate).getTime() > dateOnly(a).getTime()) return candidate;
+  }
+}
+
+function daysInMonth(y: number, m: number): number {
+  return new Date(y, m + 1, 0).getDate();
+}
+
+/** The next `day`-of-month strictly after `a`, skipping months too short to have it. */
 function nextDom(a: Date, day: number): Date {
-  const y = a.getFullYear();
-  const m = a.getMonth();
-  let candidate = new Date(y, m, day);
-  if (dateOnly(candidate).getTime() <= dateOnly(a).getTime()) {
-    candidate = new Date(y, m + 1, day);
-  }
-  return candidate;
+  return nextMonthDay(a, (y, m) => (day <= daysInMonth(y, m) ? day : null));
 }
 
-function monthEnd(y: number, m: number): Date {
-  return new Date(y, m + 1, 0);
+/** The next date `back` days before a month's last strictly after `a`. */
+function nextMonthEnd(a: Date, back = 0): Date {
+  return nextMonthDay(a, (y, m) => daysInMonth(y, m) - back);
 }
 
-/** The next month-end strictly after `a` (a is a month-end doesn't count). */
-function nextMonthEnd(a: Date): Date {
-  let candidate = monthEnd(a.getFullYear(), a.getMonth());
-  if (dateOnly(candidate).getTime() <= dateOnly(a).getTime()) {
-    candidate = monthEnd(a.getFullYear(), a.getMonth() + 1);
-  }
-  return candidate;
+const FROM_MONTH_END_RE = /^DomL([1-3]?)$/;
+
+/** The next date a day-of-month rule (Dom1..Dom31, DomL, DomL1..DomL3) names strictly after `a`. */
+function nextDomRule(dateRule: string, a: Date): Date {
+  const fromEnd = dateRule.match(FROM_MONTH_END_RE);
+  return fromEnd
+    ? nextMonthEnd(a, fromEnd[1] === "" ? 0 : Number(fromEnd[1]))
+    : nextDom(a, numOf(dateRule));
 }
 
 function addMonthsClamped(a: Date, k: number): Date {
@@ -173,8 +191,8 @@ function familyOf(dateRule: string): Family {
 }
 
 function numOf(dateRule: string): number {
-  const m = dateRule.match(/(\d+)$/);
-  return m ? Number.parseInt(m[1], 10) : 0;
+  const digits = dateRule.match(/(\d+)$/)?.[1];
+  return digits === undefined ? 0 : Number.parseInt(digits, 10);
 }
 
 /** The date rules an hour offset from `a` can use to reach `base`'s snooze day. */
@@ -242,9 +260,8 @@ function clockRuleDay(dateRule: string, anchor: Date, now: Date): Date {
     case "Wn":
       return nextWeekdayInRange(anchor, num, 7, 13);
     case "Dom":
-      return nextDom(addDays(anchor, -1), num);
     case "DomL":
-      return nextMonthEnd(addDays(anchor, -1));
+      return nextDomRule(dateRule, addDays(anchor, -1));
     default:
       return addMonthsClamped(snoozeDay(now), num);
   }
@@ -258,7 +275,16 @@ function clockRulesFor(a: Date, t: Date, clockMinutes: number): string[] {
   if (d < 0) return [];
   if (sameDate(st, snoozeDay(a))) return [`D${d}`];
   const dow = isoDow(st);
-  const candidates = [`D${d}`, `Wd${dow}`, `Wn${dow}`, "Dom1", "Dom15", "DomL"];
+  const candidates = [
+    `D${d}`,
+    `Wd${dow}`,
+    `Wn${dow}`,
+    `Dom${st.getDate()}`,
+    "DomL",
+    "DomL1",
+    "DomL2",
+    "DomL3",
+  ];
   if (d % 7 === 0 && d >= 7 && d <= 28) candidates.push(`W${d / 7}`);
   candidates.push("Mo1", "Mo2", "Mo3");
   return candidates.filter((rule) =>
@@ -329,18 +355,22 @@ function parseKey(keyId: string): ParsedKey {
   };
 }
 
-export function classH(keyId: string): number {
-  const { dateRule } = parseKey(keyId);
-  const fam = familyOf(dateRule);
-  return fam === "Dom" || fam === "DomL" || fam === "Mo" ? 60 : 21;
+/** Half-life in days of the counts of a set holding `keys`: SET_HALF_LIFE_BASE_DAYS plus SET_HALF_LIFE_PER_DAY for each day ahead the set points (its largest `D<n>`), at most SET_HALF_LIFE_MAX_DAYS. */
+function keysHalfLifeDays(keys: string[]): number {
+  let daysAhead = 0;
+  for (const key of keys) {
+    const rule = parseKey(key).dateRule;
+    if (familyOf(rule) === "D") daysAhead = Math.max(daysAhead, numOf(rule));
+  }
+  return Math.min(
+    SET_HALF_LIFE_MAX_DAYS,
+    SET_HALF_LIFE_BASE_DAYS + SET_HALF_LIFE_PER_DAY * daysAhead,
+  );
 }
 
-function classHForSet(keys: string[]): number {
-  return Math.max(...keys.map(classH));
-}
-
+/** Half-life in days of a set's counts. */
 export function setHalfLifeDays(setId: string): number {
-  return classHForSet(splitSetId(setId));
+  return keysHalfLifeDays(splitSetId(setId));
 }
 
 export function canonicalSetId(keys: string[]): string {
@@ -451,7 +481,9 @@ export function commit(
     const setId = canonicalSetId(keys);
     const prev = partition.sets[setId] ?? null;
     prevSet = prev;
-    const decayed = prev ? decay(prev.c, at - prev.t, classHForSet(keys)) : 0;
+    const decayed = prev
+      ? decay(prev.c, at - prev.t, keysHalfLifeDays(keys))
+      : 0;
     nextSets[setId] = { c: decayed + 1, t: at };
     undoSetId = setId;
   }
@@ -515,65 +547,6 @@ export function commit(
       pick: undoPick,
     },
   };
-}
-
-/** A clock key as builds before the first-hit rule resolved it: its date rule counted from `at`'s snooze day. For upgradeLegacySets only. */
-function legacyClockTime(keyId: string, at: Date): number | null {
-  const key = parseKey(keyId);
-  if (key.kind !== "timed") return null;
-  const from = snoozeDay(at);
-  const num = numOf(key.dateRule);
-  let day: Date;
-  switch (familyOf(key.dateRule)) {
-    case "Dom":
-      day = nextDom(from, num);
-      break;
-    case "DomL":
-      day = nextMonthEnd(from);
-      break;
-    case "Mo":
-      day = addMonthsClamped(from, num);
-      break;
-    default:
-      day = offsetRuleDay(key.dateRule, at);
-  }
-  const epoch = onSnoozeDay(day, key.clockMinutes);
-  return epoch > at.getTime() + MIN_LEAD_MS ? epoch : null;
-}
-
-/** Sets saved before the first-hit rule, re-learned from the target their clock keys named at their last commit; sets that land on the same new id merge. A set whose clock keys don't agree on one target is kept as saved. */
-export function upgradeLegacySets(
-  sets: Record<string, SetEntry>,
-): Record<string, SetEntry> {
-  const out: Record<string, SetEntry> = {};
-  for (const [setId, entry] of Object.entries(sets)) {
-    const at = new Date(entry.t);
-    const targets = new Set(
-      splitSetId(setId)
-        .filter(isTimedKey)
-        .map((key) => legacyClockTime(key, at)),
-    );
-    const [target] = targets;
-    const keys =
-      targets.size === 1 && target != null
-        ? extractKeys(at, new Date(target))
-        : [];
-    const newId = keys.length > 0 ? canonicalSetId(keys) : setId;
-    const prev = out[newId];
-    if (prev) {
-      const halfLife = classHForSet(splitSetId(newId));
-      const t = Math.max(prev.t, entry.t);
-      out[newId] = {
-        c:
-          decay(prev.c, t - prev.t, halfLife) +
-          decay(entry.c, t - entry.t, halfLife),
-        t,
-      };
-    } else {
-      out[newId] = entry;
-    }
-  }
-  return out;
 }
 
 export function undoCommit(
@@ -658,7 +631,7 @@ export type Row = {
 
 export type LastRow = { time: number; text: string };
 
-// Lower wins, after clock time over offset: a day count landing today/tomorrow, then named days (Wd/Wn/Dom/DomL), then counted ones (D/W/Mo), shorter period first.
+// Lower wins, after clock time over offset: a day count landing today/tomorrow, then named weekdays (Wd/Wn), then counted ones (D/W/Mo), shorter period first, then days of the month (Dom/DomL), which nearly every snooze also matches.
 function tieRank(keyId: string, time: number, now: Date): number {
   const { dateRule } = parseKey(keyId);
   switch (familyOf(dateRule)) {
@@ -668,13 +641,12 @@ function tieRank(keyId: string, time: number, now: Date): number {
       return 1;
     case "Wn":
       return 2;
-    case "Dom":
-    case "DomL":
-      return 3;
     case "W":
       return 5;
-    default: // Mo
+    case "Mo":
       return 6;
+    default: // Dom, DomL
+      return 7;
   }
 }
 
@@ -714,41 +686,6 @@ function outranks(
   return tie();
 }
 
-/** The day count of the one D-rule key among `keys`, or null unless there is exactly one. */
-function dayCountOf(keys: string[]): number | null {
-  const counts = keys
-    .map((key) => parseKey(key).dateRule)
-    .filter((rule) => familyOf(rule) === "D")
-    .map(numOf);
-  return counts.length === 1 ? counts[0] : null;
-}
-
-/** A set's keys as they read now: none if its clock keys disagree about the day (older builds' 7- and 14-day sets), no offsets off its clock time's day (older builds saved some across midnight). */
-function liveMembers(setId: string): string[] {
-  const keys = splitSetId(setId);
-  const timed = keys.filter(isTimedKey);
-  const days = dayCountOf(timed);
-  if (days === null) return timed;
-  const consistent = timed.every((key) => {
-    const rule = parseKey(key).dateRule;
-    switch (familyOf(rule)) {
-      case "W":
-        return numOf(rule) * 7 === days;
-      case "Wd":
-        return days <= 6;
-      case "Wn":
-        return days >= 7 && days <= 13;
-      default:
-        return true;
-    }
-  });
-  if (!consistent) return [];
-  const offsetDays = dayCountOf(keys.filter((key) => !isTimedKey(key)));
-  const offsetsFit =
-    offsetDays !== null && offsetDays - days >= 0 && offsetDays - days <= 1;
-  return offsetsFit ? keys : timed;
-}
-
 /** Rows in greedy selection order (each pick discounts keys near its time), so a row's index is its rank; the menu shows the first SHOWN_ROWS (see `rank`). */
 export function rankDeep(
   partitions: DevicePartition[],
@@ -762,10 +699,9 @@ export function rankDeep(
   const resolved = new Map<string, number>();
   for (const part of partitions) {
     for (const [setId, entry] of Object.entries(part.sets)) {
-      const members = setMembers.get(setId) ?? liveMembers(setId);
-      if (members.length === 0) continue;
+      const members = setMembers.get(setId) ?? splitSetId(setId);
       setMembers.set(setId, members);
-      const live = decay(entry.c, now - entry.t, classHForSet(members));
+      const live = decay(entry.c, now - entry.t, setHalfLifeDays(setId));
       liveSets.set(setId, (liveSets.get(setId) ?? 0) + live);
       for (const key of members) {
         if (resolved.has(key)) continue;
@@ -970,7 +906,7 @@ const WEEKDAY_NAMES = (() => {
 })();
 
 function weekdayName(isoDowNum: number): string {
-  return WEEKDAY_NAMES[isoDowNum - 1];
+  return WEEKDAY_NAMES[isoDowNum - 1] ?? "";
 }
 
 function ordinal(n: number): string {
@@ -1018,7 +954,6 @@ export type DayPhrase =
   | "inWeeks"
   | "this"
   | "next"
-  | "inTwoWeeks"
   | "calendar";
 
 /** "Today" is the calendar day but the target's day follows the 05:00 rule, so 09:00 seen at 04:50 is "this morning". */
@@ -1038,20 +973,19 @@ export function dayPhraseOf(
   if (dist === 1) phrase = "tomorrow";
   else if (fam === "Dom" || fam === "DomL" || fam === "Mo") phrase = "calendar";
   else if (dist === 0) phrase = "today";
-  else if (fam === "Wd" || fam === "Wn") {
-    if (dist <= 6) phrase = "this";
-    else if (dist <= 13) phrase = "next";
-    else phrase = "inTwoWeeks";
-  } else if (dist <= 6) phrase = "this";
-  else if (dist <= 13) phrase = "next";
+  else if (dist <= 7) phrase = "this";
+  else if (dist <= 14) phrase = "next";
   else if (dist % 7 === 0 && dist <= 28) phrase = "inWeeks";
   else phrase = "inDays";
   return { phrase, dist, weekday };
 }
 
-function calendarLabelPart(dateRule: string): string {
+function calendarLabelPart(dateRule: string, resolved: Date): string {
   if (dateRule === "DomL") return "End of month";
   const num = numOf(dateRule);
+  if (dateRule.startsWith("DomL")) {
+    return `The ${ordinal(snoozeDay(resolved).getDate())}`;
+  }
   if (familyOf(dateRule) === "Dom") return `The ${ordinal(num)}`;
   return num === 1 ? "In a month" : `In ${num} months`;
 }
@@ -1077,10 +1011,8 @@ function dateLabelPart(
       return { text: `This ${weekdayName(weekday)}`, adjectival: true };
     case "next":
       return { text: `Next ${weekdayName(weekday)}`, adjectival: true };
-    case "inTwoWeeks":
-      return { text: `${weekdayName(weekday)} in 2 weeks`, adjectival: false };
     default:
-      return { text: calendarLabelPart(dateRule), adjectival: false };
+      return { text: calendarLabelPart(dateRule, resolved), adjectival: false };
   }
 }
 
@@ -1153,7 +1085,7 @@ export function rowIcon(
       ? "todayDay"
       : "todayNight";
   } else if (dist === 1) return "tomorrow";
-  else if ((fam === "D" || fam === "W") && dist >= 14) return "days";
+  else if ((fam === "D" || fam === "W") && dist >= 15) return "days";
   else if (fam === "Wd" || fam === "Wn" || fam === "D" || fam === "W")
     return "weekday";
   else return "monthly";

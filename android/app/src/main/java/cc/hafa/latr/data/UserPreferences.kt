@@ -70,19 +70,11 @@ class UserPreferences(context: Context) {
             prefs.edit { putBoolean(KEY_LOCAL_TODOS_MOVED, value) }
         }
 
-    /** The [SnoozeStatsStore.SETS_VERSION] this device's Room sets are in; 0 for sets saved before versions existed. */
-    var snoozeSetsVersion: Int
-        get() = snoozeIdentity.getInt(KEY_SETS_VERSION, 0)
-        set(value) {
-            snoozeIdentity.edit { putInt(KEY_SETS_VERSION, value) }
-        }
-
     private companion object {
         const val SNOOZE_IDENTITY_FILE = "snooze_identity"
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_LAST_CUSTOM_TARGET = "last_custom_target"
         const val KEY_LAST_CUSTOM_AT = "last_custom_at"
-        const val KEY_SETS_VERSION = "snooze_sets_version"
         const val KEY_LOCAL_TODOS_MOVED = "local_todos_moved"
         val IDENTITY_KEYS = listOf(KEY_DEVICE_ID, KEY_LAST_CUSTOM_TARGET, KEY_LAST_CUSTOM_AT)
     }
