@@ -7,7 +7,9 @@ import LifeBuoy from "@lucide/svelte/icons/life-buoy";
 import LogOut from "@lucide/svelte/icons/log-out";
 import MessageSquare from "@lucide/svelte/icons/message-square";
 import Shield from "@lucide/svelte/icons/shield";
+import Smartphone from "@lucide/svelte/icons/smartphone";
 import Trash2 from "@lucide/svelte/icons/trash-2";
+import { betaSteps } from "../utils/android-beta.svelte";
 import { getAppState } from "../utils/app-state.svelte";
 import { getAuthState } from "../utils/auth.svelte";
 import { preloadGoogleSignIn } from "../utils/google-identity";
@@ -140,6 +142,16 @@ $effect(() => {
     <Code class="w-4 h-4 text-text-secondary" />
     Source code
   </a>
+  <button
+    type="button"
+    onclick={() => {
+      betaSteps.open = true;
+    }}
+    class={row}
+  >
+    <Smartphone class="w-4 h-4 text-text-secondary" />
+    Android beta
+  </button>
   {#if infoOpen}
     <InfoWindow
       page={infoOpen.page}

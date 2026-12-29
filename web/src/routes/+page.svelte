@@ -4,6 +4,7 @@ import X from "@lucide/svelte/icons/x";
 import { flushSync, untrack } from "svelte";
 import { browser } from "$app/env";
 import { resolve } from "$app/paths";
+import BetaWindow from "../lib/components/beta-window.svelte";
 import ClearAllButton from "../lib/components/clear-all-button.svelte";
 import CornerButton from "../lib/components/corner-button.svelte";
 import { VIEW_META } from "../lib/components/filters";
@@ -409,3 +410,4 @@ $effect(() => {
     }}
   />
 {/if}
+<BetaWindow />

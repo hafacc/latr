@@ -7,6 +7,13 @@ export const FEEDBACK_URL = "https://github.com/hafacc/latr/issues";
 /** Web address of the project's source code. */
 export const SOURCE_URL = "https://github.com/hafacc/latr";
 
+/** Web address of the Google Group whose members can test hafa's Android apps. */
+export const BETA_GROUP_URL = "https://groups.google.com/g/hafa-beta";
+
+/** Web address of Google Play's page for joining Latr's Android test. */
+export const PLAY_TESTING_URL =
+  "https://play.google.com/apps/testing/cc.hafa.latr";
+
 /** What deleting the account deletes, said before it does; Android's account sheet says the same. */
 export const DELETE_ACCOUNT_WARNING =
   "Latr and Inbox (inbox.hafa.cc) share one account. Deleting it deletes everything either app synced to it: your todos and snooze times, and Inbox's settings, snoozes, scheduled sends and @hafa.cc address. Your mail stays in Gmail.";
