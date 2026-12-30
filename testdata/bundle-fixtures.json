@@ -2,7 +2,7 @@
   "_doc": {
     "about": "Tag bundles, ported from inbox's label bundles (label-group-fixtures.json `inbox` todo cases, bundle-fixtures.json `line`, label-tag-fixtures.json `keys`). Run by web utils/bundles.spec.ts and Android ui/BundleFixturesTest (America/New_York; times are local).",
     "groups": "groupForFilter(todos, filter, now): `todos` are in the filter's list order, each {id, text, modified, pinned?, done?, snoozeUntil?}. Active: pinned todos go to Pinned, never into a bundle; the rest fold by tag key (a key on two or more of them becomes one bundle; a todo with several such keys joins the one on the most todos, ties by lower key in code-unit order; a key left under two gives its todos back and the choice is redone), each entry in the pastSection of its newest todo's Active key (an unsnoozed todo's unsnooze time), a bundle's todos in list order. A bundle's name is the spelling most of its todos use, the newest todo's when tied. Done and All head by pastSection of each todo's own key, Snoozed by futureSection of its snooze time; neither bundles. Entries are a todo id, or key=Name[ids] for a bundle.",
-    "keys": "tagKey(in): lower case, each run of anything but letters, digits, marks and '_' as one '-', '-' and '_' trimmed from each '/' part, empty parts dropped.",
+    "keys": "tagKey(in): lower case, each run of anything but letters, digits, marks and '_' as one '-', '-' and '_' trimmed from the ends.",
     "line": "bundleLine(texts): texts with style markers removed (plainText), trimmed, blank and repeated ones (exactly the same text) left out, the first 3 joined by \" · \"."
   },
   "now": "2026-11-02T11:50:00",
@@ -500,7 +500,7 @@
       ]
     },
     {
-      "name": "a nested tag is its own key",
+      "name": "a slash ends a tag, so what follows it makes no other bundle",
       "filter": "ACTIVE",
       "todos": [
         {
@@ -524,8 +524,7 @@
           "key": "today",
           "title": "Today",
           "entries": [
-            "work/projects=work/projects[n1,n2]",
-            "n3"
+            "work=work[n1,n2,n3]"
           ]
         }
       ]
@@ -735,9 +734,9 @@
       "key": "read-later"
     },
     {
-      "name": "nesting kept",
+      "name": "a slash as a hyphen",
       "in": "Work/Projects",
-      "key": "work/projects"
+      "key": "work-projects"
     },
     {
       "name": "punctuation as a hyphen",
@@ -760,9 +759,9 @@
       "key": "trim-me"
     },
     {
-      "name": "empty parts dropped",
+      "name": "slashes and spaces as one hyphen",
       "in": "a/ /b",
-      "key": "a/b"
+      "key": "a-b"
     },
     {
       "name": "underscores kept inside",
@@ -770,9 +769,9 @@
       "key": "read_later"
     },
     {
-      "name": "digits inside a nested label",
-      "in": "2024/Taxes",
-      "key": "2024/taxes"
+      "name": "leading digits kept",
+      "in": "2024 Taxes",
+      "key": "2024-taxes"
     }
   ],
   "line": [

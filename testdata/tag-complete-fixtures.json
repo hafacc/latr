@@ -1,6 +1,6 @@
 {
   "_doc": {
-    "typing": "The tag the caret ends: [start of its '#', name typed so far up to the caret, whatever follows it], or null. caret is a UTF-16 offset.",
+    "typing": "The tag the caret ends: [start of its '#', name typed so far up to the caret, whatever follows it], or null (also when the name typed so far doesn't start with a letter). caret is a UTF-16 offset.",
     "suggest": "Known tags from todos (each todo counts a tag once, first spelling kept; a tag's last use is the newest modifiedAt of the todos holding it), leaving out every tag own already has, filtered by prefix ignoring case, the exact name left out, most recently used first then by lowercased name, at most limit.",
     "complete": "The text after picking name, and the caret: the typed tag becomes '#name' plus one space (an existing space after the caret is reused)."
   },
@@ -16,6 +16,8 @@
     { "name": "caret before the hash", "in": "a #b", "caret": 2, "out": null },
     { "name": "letter before the hash", "in": "C#", "caret": 2, "out": null },
     { "name": "double hash", "in": "##", "caret": 2, "out": null },
+    { "name": "a leading digit isn't a tag", "in": "#2", "caret": 2, "out": null },
+    { "name": "past a slash", "in": "#work/ad", "caret": 8, "out": null },
     { "name": "space after the hash", "in": "# a", "caret": 3, "out": null },
     { "name": "punctuation in between", "in": "#a.b", "caret": 4, "out": null },
     { "name": "no hash", "in": "milk", "caret": 4, "out": null },

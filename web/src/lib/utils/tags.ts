@@ -4,17 +4,17 @@ import { maskWebLinks } from "./web-links";
 export type TagSpan = { start: number; end: number };
 
 // Shared spec with Android's Tags.kt, pinned by testdata/tag-fixtures.json.
-const NAME_CHAR = /[\p{L}\p{Nd}\p{M}_\-/]/u;
+const NAME_CHAR = /[\p{L}\p{Nd}\p{M}_-]/u;
 const LETTER = /\p{L}/u;
 const WHITESPACE = /\s/u;
 const OPENERS = new Set(["(", "[", "{", '"', "'", "*", "_", "“", "‘", "«"]);
-const TRAILING = new Set(["_", "-", "/"]);
+const TRAILING = new Set(["_", "-"]);
 
 function startsTag(prev: string | undefined): boolean {
   return prev === undefined || WHITESPACE.test(prev) || OPENERS.has(prev);
 }
 
-/** Every `#tag` in `text`: a `#` at a word start followed by a name with at least one letter. */
+/** Every `#tag` in `text`: a `#` at a word start followed by a name that starts with a letter. */
 export function parseTags(text: string): TagSpan[] {
   if (!text.includes("#")) return [];
   const tags: TagSpan[] = [];
@@ -26,17 +26,16 @@ export function parseTags(text: string): TagSpan[] {
     }
     let end = i + 1;
     let lastKept = i + 1;
-    let hasLetter = false;
+    const first = text.codePointAt(end);
+    const leadingLetter =
+      first !== undefined && LETTER.test(String.fromCodePoint(first));
     while (end < text.length) {
       const char = String.fromCodePoint(text.codePointAt(end) as number);
       if (!NAME_CHAR.test(char)) break;
       end += char.length;
-      if (!TRAILING.has(char)) {
-        lastKept = end;
-        if (LETTER.test(char)) hasLetter = true;
-      }
+      if (!TRAILING.has(char)) lastKept = end;
     }
-    if (hasLetter) tags.push({ start: i, end: lastKept });
+    if (leadingLetter) tags.push({ start: i, end: lastKept });
     i = Math.max(end, i + 1);
   }
   return tags;
@@ -45,12 +44,16 @@ export function parseTags(text: string): TagSpan[] {
 /** A `#tag` being typed: `start` is its `#`, the caret ends the name typed so far. */
 export type TypedTag = { start: number; prefix: string };
 
-/** The tag being typed at the caret: from its `#` to the caret, whatever follows; the name may still be empty. */
+/** The tag being typed at the caret: from its `#` to the caret, whatever follows; the name is still empty or starts with a letter. */
 export function typingTag(text: string, caret: number): TypedTag | null {
   if (caret <= 0) return null;
   const start = text.lastIndexOf("#", caret - 1);
   if (start < 0 || !startsTag(text[start - 1])) return null;
   const prefix = text.slice(start + 1, caret);
+  const first = prefix.codePointAt(0);
+  if (first !== undefined && !LETTER.test(String.fromCodePoint(first))) {
+    return null;
+  }
   for (const char of prefix) {
     if (!NAME_CHAR.test(char)) return null;
   }
@@ -145,17 +148,11 @@ const KEY_EDGES = /^[-_]+|[-_]+$/g;
 
 /**
  * The key a tag name (without `#`) matches by: lower case, each run of anything but letters,
- * digits, marks and `_` as one `-`, `-` and `_` trimmed from each `/`-separated part, empty parts
- * dropped. `Read-Later` and `read--later` both give `read-later`.
+ * digits, marks and `_` as one `-`, `-` and `_` trimmed from the ends. `Read-Later` and
+ * `read--later` both give `read-later`.
  */
 export function tagKey(name: string): string {
-  return name
-    .split("/")
-    .map((part) =>
-      part.toLowerCase().replace(NOT_KEY_CHARS, "-").replace(KEY_EDGES, ""),
-    )
-    .filter((part) => part !== "")
-    .join("/");
+  return name.toLowerCase().replace(NOT_KEY_CHARS, "-").replace(KEY_EDGES, "");
 }
 
 /** The tags in `text` by {@link tagKey}, in tag order, each with its first spelling (without `#`). */

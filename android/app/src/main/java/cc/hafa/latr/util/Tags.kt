@@ -6,7 +6,7 @@ object Tags {
     data class Span(val start: Int, val end: Int)
 
     private val openers = setOf('('.code, '['.code, '{'.code, '"'.code, '\''.code, '*'.code, '_'.code, '“'.code, '‘'.code, '«'.code)
-    private val trailing = setOf('_'.code, '-'.code, '/'.code)
+    private val trailing = setOf('_'.code, '-'.code)
 
     // Explicit set, identical to web's `\s`.
     private fun isSpace(codePoint: Int): Boolean = when (codePoint) {
@@ -28,7 +28,7 @@ object Tags {
         return isSpace(prev) || prev in openers
     }
 
-    /** Every `#tag` in [text]: a `#` at a word start followed by a name with at least one letter. */
+    /** Every `#tag` in [text]: a `#` at a word start followed by a name that starts with a letter. */
     fun parse(text: String): List<Span> {
         if ('#' !in text) return emptyList()
         val tags = mutableListOf<Span>()
@@ -40,17 +40,14 @@ object Tags {
             }
             var end = index + 1
             var lastKept = index + 1
-            var hasLetter = false
+            val leadingLetter = end < text.length && Character.isLetter(Character.codePointAt(text, end))
             while (end < text.length) {
                 val codePoint = Character.codePointAt(text, end)
                 if (!isNameChar(codePoint)) break
                 end += Character.charCount(codePoint)
-                if (codePoint !in trailing) {
-                    lastKept = end
-                    if (Character.isLetter(codePoint)) hasLetter = true
-                }
+                if (codePoint !in trailing) lastKept = end
             }
-            if (hasLetter) tags.add(Span(index, lastKept))
+            if (leadingLetter) tags.add(Span(index, lastKept))
             index = maxOf(end, index + 1)
         }
         return tags
@@ -62,12 +59,13 @@ object Tags {
     /** A tag in use: its first spelling seen (without `#`) and when a text last used it (epoch milliseconds). */
     data class Used(val name: String, val usedAt: Long)
 
-    /** The tag being typed at the caret: from its `#` to the caret, whatever follows; the name may still be empty. */
+    /** The tag being typed at the caret: from its `#` to the caret, whatever follows; the name is still empty or starts with a letter. */
     fun typing(text: String, caret: Int): Typed? {
         if (caret <= 0) return null
         val start = text.lastIndexOf('#', caret - 1)
         if (start < 0 || !startsTag(text, start)) return null
         val prefix = text.substring(start + 1, caret)
+        if (prefix.isNotEmpty() && !Character.isLetter(Character.codePointAt(prefix, 0))) return null
         var index = 0
         while (index < prefix.length) {
             val codePoint = Character.codePointAt(prefix, index)
@@ -141,14 +139,10 @@ object Tags {
 
     /**
      * The key a tag name (without `#`) matches by: lower case, each run of anything but letters,
-     * digits, marks and `_` as one `-`, `-` and `_` trimmed from each `/`-separated part, empty
-     * parts dropped. `Read-Later` and `read--later` both give `read-later`.
+     * digits, marks and `_` as one `-`, `-` and `_` trimmed from the ends. `Read-Later` and
+     * `read--later` both give `read-later`.
      */
-    fun key(name: String): String =
-        name.split('/')
-            .map { part -> part.lowercase().replace(notKeyChars, "-").replace(keyEdges, "") }
-            .filter { it.isNotEmpty() }
-            .joinToString("/")
+    fun key(name: String): String = name.lowercase().replace(notKeyChars, "-").replace(keyEdges, "")
 
     /** The tags in [text] by [key], in tag order, each with its first spelling (without `#`). */
     fun spellings(text: String): Map<String, String> = if ('#' in text) knownSpellings[text] else emptyMap()
