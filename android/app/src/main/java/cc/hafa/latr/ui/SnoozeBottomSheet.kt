@@ -8,6 +8,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -66,6 +67,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -357,7 +359,10 @@ private fun DateStep(
 ) {
     val selectedDate = datePickerState.selectedDateMillis?.let { PickerDates.pickerMillisToDate(it) }
     SheetHeader(title = "Pick a date", todoText = todoText, onBack = onBack)
-    DatePicker(state = datePickerState, showModeToggle = false, title = null, headline = null)
+    // The sheet takes a sideways fling between months as its own, so the month would stretch as it settles.
+    CompositionLocalProvider(LocalOverscrollFactory provides null) {
+        DatePicker(state = datePickerState, showModeToggle = false, title = null, headline = null)
+    }
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
