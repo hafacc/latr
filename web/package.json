@@ -17,7 +17,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
     "@fontsource-variable/geist": "^5.3.1",
-    "@lucide/svelte": "^1.94.0",
+    "@lucide/svelte": "^1.96.0",
     "firebase": "^13.5.1"
   },
   "devDependencies": {
